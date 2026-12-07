@@ -105,6 +105,18 @@ export class HUD {
     this.element<HTMLElement>("loading-caption").textContent = caption;
   }
 
+  setLoadingActive(active: boolean): void {
+    this.root.classList.toggle("is-loading", active);
+    this.element<HTMLElement>("loading-block").hidden = !active;
+    if (active) {
+      this.element<HTMLElement>("start-label").textContent = "Preparing the vale…";
+      this.root.querySelectorAll<HTMLButtonElement>("#main-menu-actions button").forEach((button) => { button.disabled = true; });
+      this.setLoading(0, "Gathering the mist");
+    } else {
+      this.setReady(this.hasSave);
+    }
+  }
+
   setReady(hasSave = false): void {
     this.hasSave = hasSave;
     const continueButton = this.element<HTMLButtonElement>("start-button");
@@ -116,6 +128,7 @@ export class HUD {
     loadButton.disabled = !hasSave;
     this.element<HTMLElement>("start-label").textContent = hasSave ? "Continue Journey" : "Begin Journey";
     this.element<HTMLElement>("save-slot-label").textContent = hasSave ? "REGION 01 · HELD LOCALLY" : "NO HELD JOURNEY";
+    this.root.classList.remove("is-loading");
     this.element<HTMLElement>("loading-block").hidden = true;
     this.setLoading(100, "The road is open");
   }
@@ -344,6 +357,9 @@ export class HUD {
   }
 
   showFatal(message: string): void {
+    this.root.classList.remove("is-loading");
+    this.element<HTMLElement>("loading-block").hidden = true;
+    this.root.querySelectorAll<HTMLButtonElement>("#main-menu-actions button").forEach((button) => { button.disabled = true; });
     this.hideHud();
     this.element<HTMLElement>("fatal-message").textContent = message;
     this.element<HTMLElement>("fatal-error").hidden = false;

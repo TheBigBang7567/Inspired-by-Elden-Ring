@@ -37,7 +37,7 @@ button:focus-visible { outline: 1px solid var(--amber-bright); outline-offset: 4
 .intro-kicker { margin: 32px 0 18px; color: #d9c69f; font-size: 10px; font-weight: 600; letter-spacing: .33em; }
 .intro-copy { margin: 0 0 30px; color: rgba(232, 225, 209, .78); font-family: var(--serif); font-size: clamp(14px, 1.2vw, 17px); line-height: 1.8; }
 .primary-button { position: relative; display: inline-flex; min-width: 245px; height: 54px; align-items: center; justify-content: space-between; gap: 24px; padding: 0 18px; border: 1px solid rgba(221, 181, 111, .56); background: linear-gradient(135deg, rgba(157, 105, 45, .88), rgba(103, 75, 40, .76)); color: #f7ecd6; cursor: pointer; font-size: 9px; font-weight: 800; letter-spacing: .22em; text-transform: uppercase; transition: filter .2s, border-color .2s, transform .2s, opacity .2s; box-shadow: 0 8px 28px rgba(0, 0, 0, .18); }
-.primary-button:disabled { cursor: wait; opacity: .6; }
+.primary-button:disabled { cursor: default; opacity: .6; }
 .primary-button:not(:disabled):hover { border-color: var(--amber-bright); filter: brightness(1.15); transform: translateY(-2px); }
 .button-glyph { color: var(--amber-bright); font-size: 15px; }
 .button-arrow { margin-left: auto; color: var(--amber-bright); font-size: 17px; font-weight: 400; }
@@ -292,7 +292,8 @@ body { font-family: var(--body); background: var(--abyss); color: var(--ashen-iv
 .menu-action::after { content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 1px; background: transparent; transition: background .2s; }
 .menu-action:hover:not(:disabled), .menu-action--primary:not(:disabled) { border-color: rgba(197,161,90,.25); background: linear-gradient(90deg, rgba(120,96,68,.36), rgba(32,35,38,.23)); color: #f0e6d2; }
 .menu-action:hover::after, .menu-action--primary::after { background: var(--lantern-amber); box-shadow: 0 0 10px rgba(229,169,75,.5); }
-.menu-action:disabled { opacity: .45; cursor: wait; }
+.menu-action:disabled { opacity: .45; cursor: default; }
+.is-loading .menu-action:disabled, .is-loading .primary-button:disabled { cursor: wait; }
 .menu-action-mark { color: var(--old-gold); font-size: 13px; text-align: center; }
 .menu-action--primary { color: #f0e6d2; }
 .menu-action--primary #start-label { color: #f0e6d2; }

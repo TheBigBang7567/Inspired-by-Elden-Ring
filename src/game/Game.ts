@@ -2,6 +2,7 @@ import HavokPhysics from "@babylonjs/havok";
 import { Color3, Color4 } from "@babylonjs/core/Maths/math.color";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector";
 import { Engine } from "@babylonjs/core/Engines/engine";
+import { FreeCamera } from "@babylonjs/core/Cameras/freeCamera";
 import { Scene } from "@babylonjs/core/scene";
 import { HemisphericLight } from "@babylonjs/core/Lights/hemisphericLight";
 import { DirectionalLight } from "@babylonjs/core/Lights/directionalLight";
@@ -28,7 +29,6 @@ import { WorldBuilder, type CheckpointSite, type WorldBuildResult } from "./worl
 
 const START_LOCATION_ID = "ashen-gate";
 const BOSS_TARGET_ID = "minokawa";
-const AUTO_START_NEW_JOURNEY_KEY = "lantern-vale.auto-start-new-journey.v1";
 const BESTIARY_IDS = new Set(BESTIARY.map((entry) => entry.id));
 const WARM_ASSETS: readonly AssetKey[] = [
   "player", "wolf", "sword", "shield",
@@ -44,6 +44,8 @@ export class LanternValeGame {
 
   private readonly input: InputManager;
   private readonly saveManager = new SaveManager();
+  private menuCamera: FreeCamera | null = null;
+  private initializationPromise: Promise<void> | null = null;
   private readonly shadowGenerator: ShadowGenerator;
   private readonly sunlight: DirectionalLight;
   private assets!: AssetManager;
@@ -69,7 +71,6 @@ export class LanternValeGame {
   private notesOpen = false;
   private endingModal = false;
   private bossDefeated = false;
-  private loadedFromSave = false;
   private disposed = false;
   private startedRenderLoop = false;
   private elapsed = 0;
@@ -93,6 +94,10 @@ export class LanternValeGame {
     this.input = new InputManager(canvas);
 
     this.scene.clearColor = new Color4(0.045, 0.056, 0.054, 1);
+    this.menuCamera = new FreeCamera("Vale · menu camera", new Vector3(0, 4, -8), this.scene);
+    this.menuCamera.setTarget(Vector3.Zero());
+    this.menuCamera.inputs.clear();
+    this.scene.activeCamera = this.menuCamera;
     this.scene.fogMode = Scene.FOGMODE_EXP2;
     this.scene.fogDensity = 0.0031;
     this.scene.fogColor = new Color3(0.23, 0.29, 0.28);
@@ -142,9 +147,9 @@ export class LanternValeGame {
     const scene = new Scene(engine);
     const game = new LanternValeGame(canvas, hud, engine, scene);
     try {
-      await game.initialize();
+      hud.setReady(game.saveManager.load() !== null);
+      game.input.setEnabled(true);
       game.startRenderLoop();
-      if (consumeAutoStartNewJourney()) game.start();
       return game;
     } catch (error) {
       game.dispose();
@@ -157,6 +162,8 @@ export class LanternValeGame {
     this.disposed = true;
     this.input.dispose();
     this.hud.dispose();
+    this.menuCamera?.dispose();
+    this.menuCamera = null;
     this.lantern?.dispose();
     this.enemies?.dispose();
     this.boss?.dispose();
@@ -193,7 +200,6 @@ export class LanternValeGame {
     this.hud.setLoading(63, "Tracing the roads through the mist");
 
     const saved = this.saveManager.load();
-    this.loadedFromSave = saved !== null;
     if (saved) this.stats.load(saved.stats);
     this.currentCheckpointId = saved?.checkpointId ?? START_LOCATION_ID;
     if (!this.world.checkpoints.some((checkpoint) => checkpoint.id === this.currentCheckpointId)) {
@@ -241,6 +247,8 @@ export class LanternValeGame {
       onAction: (message) => this.hud.showToast(message, 1200),
     });
     this.camera = new ThirdPersonCamera(this.scene, this.canvas, this.player.feetPosition);
+    this.menuCamera?.dispose();
+    this.menuCamera = null;
     this.applySettings(this.hud.settings);
 
     this.boss = new MinokawaBoss({
@@ -413,16 +421,7 @@ export class LanternValeGame {
 
   private beginNewJourney(): void {
     this.saveManager.clear();
-    if (!this.loadedFromSave) {
-      this.start();
-      return;
-    }
-    try {
-      sessionStorage.setItem(AUTO_START_NEW_JOURNEY_KEY, "1");
-    } catch {
-      // The journey is still cleared; without session storage the user can start it from the title screen.
-    }
-    window.location.reload();
+    this.start();
   }
 
   private applySettings(settings: Readonly<GameSettings>): void {
@@ -550,6 +549,25 @@ export class LanternValeGame {
   }
 
   private start(): void {
+    if (this.gameStarted || this.initializationPromise || this.disposed) return;
+    this.hud.setLoadingActive(true);
+    this.input.setEnabled(false);
+    const initialization = this.initialize();
+    this.initializationPromise = initialization;
+    void initialization.then(() => {
+      this.initializationPromise = null;
+      if (!this.disposed) this.enterJourney();
+    }).catch((error: unknown) => {
+      this.initializationPromise = null;
+      this.input.setEnabled(false);
+      this.engine.stopRenderLoop();
+      const detail = error instanceof Error ? error.message : String(error);
+      console.error("Lantern Vale could not be initialized.", error);
+      this.hud.showFatal(`The 3D scene could not be initialized. ${detail}`);
+    });
+  }
+
+  private enterJourney(): void {
     if (this.gameStarted || !this.player) return;
     this.gameStarted = true;
     this.paused = false;
@@ -1001,15 +1019,5 @@ export class LanternValeGame {
     const dx = position.x - this.world.bossCenter.x;
     const dz = position.z - this.world.bossCenter.z;
     return dx * dx + dz * dz <= distance * distance;
-  }
-}
-
-function consumeAutoStartNewJourney(): boolean {
-  try {
-    const shouldStart = sessionStorage.getItem(AUTO_START_NEW_JOURNEY_KEY) === "1";
-    if (shouldStart) sessionStorage.removeItem(AUTO_START_NEW_JOURNEY_KEY);
-    return shouldStart;
-  } catch {
-    return false;
   }
 }
