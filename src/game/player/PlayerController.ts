@@ -207,6 +207,7 @@ export class PlayerController {
   update(input: InputFrame, cameraYaw: number, deltaSeconds: number): void {
     if (this.disposed) return;
     const dt = Math.min(0.05, Math.max(0, deltaSeconds));
+    this.stats.update(dt);
     this.invulnerableTimer = Math.max(0, this.invulnerableTimer - dt);
     this.parryWindow = Math.max(0, this.parryWindow - dt);
     this.staggerTimer = Math.max(0, this.staggerTimer - dt);
@@ -297,7 +298,7 @@ export class PlayerController {
 
     this.guarding = input.guard && this.actionState === "free" && this.stats.stamina > 0;
     if (this.guarding) {
-      this.stats.stamina = Math.max(0, this.stats.stamina - 10.5 * dt);
+      this.stats.stamina = Math.max(0, this.stats.stamina - 10.5 * this.stats.guardCostMultiplier * dt);
       if (this.stats.stamina <= 0) {
         this.guarding = false;
         this.staggerTimer = 0.75;
@@ -361,10 +362,10 @@ export class PlayerController {
       return { damage: 0, remainingGuardStamina: this.stats.stamina, blocked: false, parried: false, guardBroken: false };
     }
     const result = resolveIncomingDamage({
-      rawDamage,
+      rawDamage: rawDamage * (1 - this.stats.damageReduction),
       guarding: this.guarding,
       guardStamina: this.stats.stamina,
-      guardCost: 13,
+      guardCost: 13 * this.stats.guardCostMultiplier,
       parryWindow: this.parryWindow > 0,
     });
     this.stats.stamina = result.remainingGuardStamina;

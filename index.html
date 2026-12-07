@@ -3,132 +3,141 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#111613" />
+    <meta name="theme-color" content="#111315" />
     <meta name="description" content="Lantern Vale — a dark-fantasy action RPG about what the light remembers." />
     <title>Lantern Vale — The Vale Remembers</title>
   </head>
   <body>
     <main id="game-root" aria-label="Lantern Vale game">
       <canvas id="game-canvas" aria-label="3D game world"></canvas>
-
       <div class="vignette" aria-hidden="true"></div>
       <div class="film-grain" aria-hidden="true"></div>
+      <div class="lantern-halo" aria-hidden="true"></div>
 
       <section id="boot-screen" class="screen screen--intro" aria-labelledby="game-title">
-        <div class="intro-backdrop"></div>
+        <div class="intro-backdrop" aria-hidden="true"><span class="ruin-silhouette"></span><span class="distant-lantern"></span></div>
         <div class="intro-content">
           <div class="eyebrow"><span class="eyebrow-mark"></span> A DARK-FANTASY ACTION RPG</div>
-          <h1 id="game-title">LANTERN<br /><em>VALE</em></h1>
+          <div class="title-lockup"><span class="title-lantern" aria-hidden="true">◈</span><h1 id="game-title">LANTERN<br /><em>VALE</em></h1></div>
           <p class="intro-kicker">THE VALE REMEMBERS</p>
           <p class="intro-copy">When the last bell drowned, the dark learned your name.<br />Carry the lantern. Find what the silence buried.</p>
-          <button id="start-button" class="primary-button" type="button" disabled>
-            <span class="button-glyph" aria-hidden="true">✦</span>
-            <span id="start-label">Preparing the vale…</span>
-            <span class="button-arrow" aria-hidden="true">→</span>
-          </button>
-          <div class="loading-line"><span id="loading-bar"></span></div>
-          <p id="loading-caption" class="loading-caption">Gathering the mist</p>
+          <div id="main-menu-actions" class="main-menu-actions" aria-label="Main menu">
+            <button id="start-button" class="menu-action menu-action--primary" type="button" disabled><span class="menu-action-mark">✦</span><span id="start-label">Preparing the vale…</span><span class="menu-action-key">↵</span></button>
+            <button id="load-journey-button" class="menu-action" type="button" disabled><span class="menu-action-mark">◇</span><span>Load Journey</span><small id="save-slot-label">NO HELD JOURNEY</small></button>
+            <button id="new-journey-button" class="menu-action" type="button" disabled><span class="menu-action-mark">◌</span><span>New Journey</span></button>
+            <button id="title-settings-button" class="menu-action" type="button" disabled><span class="menu-action-mark">⚙</span><span>Settings</span></button>
+            <button id="quit-button" class="menu-action menu-action--quiet" type="button" disabled><span class="menu-action-mark">↗</span><span>Leave the Vale</span></button>
+          </div>
+          <div id="loading-block" class="loading-block"><div class="loading-line"><span id="loading-bar"></span></div><p id="loading-caption" class="loading-caption">Gathering the mist</p></div>
           <div class="intro-meta"><span>REGION 01</span><span class="meta-divider"></span><span>THE LANTERN VALE</span></div>
         </div>
-        <aside class="intro-note">
-          <span class="note-flourish">✧</span>
-          <p>“Light does not save you.<br />It only makes the truth easier to see.”</p>
-          <span class="note-attribution">— THE VIGIL OF CINDERS</span>
-        </aside>
+        <aside class="intro-note"><span class="note-flourish">✧</span><p>“Light does not save you.<br />It only makes the truth easier to see.”</p><span class="note-attribution">— THE VIGIL OF CINDERS</span></aside>
+        <div class="intro-bottom-note"><span class="lamp-dot"></span> ONE FLAME REMAINS · LOCAL JOURNEY</div>
       </section>
 
       <div id="hud" class="hud" aria-live="polite">
         <header class="hud-top">
-          <div class="region-label">
-            <span class="region-sigil">✦</span>
-            <div><span class="hud-overline">REGION 01</span><strong id="location-title">ASHEN GATE</strong></div>
-          </div>
-          <div id="compass" class="compass" aria-label="Compass">
-            <span class="compass-tick compass-tick--north">N</span>
-            <span class="compass-line"></span>
-            <span id="compass-marker" class="compass-marker">◆</span>
-            <span class="compass-tick compass-tick--south">S</span>
-          </div>
-          <button id="map-button" class="quiet-button" type="button" aria-label="Open field notes" title="Field notes (M)">
-            <span class="map-icon" aria-hidden="true">⌖</span><span>FIELD NOTES</span><kbd>M</kbd>
-          </button>
+          <div class="region-label"><span class="region-sigil">✦</span><div><span class="hud-overline">REGION 01 · THE VALE</span><strong id="location-title">ASHEN GATE</strong></div></div>
+          <div id="compass" class="compass" aria-label="Compass"><span class="compass-tick compass-tick--north">N</span><span class="compass-line"></span><span id="compass-marker" class="compass-marker">◆</span><span class="compass-tick compass-tick--south">S</span></div>
+          <button id="map-button" class="quiet-button" type="button" aria-label="Open the Wayfarer's ledger" title="Wayfarer's ledger (M)"><span class="map-icon" aria-hidden="true">⌖</span><span>WAYFARER'S LEDGER</span><kbd data-binding="notes">M</kbd></button>
         </header>
 
-        <div class="objective-card">
-          <span class="objective-glyph">◈</span>
-          <div><span class="hud-overline">CURRENT THREAD</span><p id="objective-text">Follow the old road to Wicker Crossing.</p></div>
-        </div>
-
-        <div class="status-stack">
-          <div class="status-row status-row--health"><span class="status-icon">♥</span><div class="status-track"><div id="health-fill" class="status-fill"></div></div><span id="health-label" class="status-value">120 / 120</span></div>
-          <div class="status-row status-row--stamina"><span class="status-icon">⌁</span><div class="status-track"><div id="stamina-fill" class="status-fill"></div></div><span id="stamina-label" class="status-value">100 / 100</span></div>
-          <div class="status-row status-row--lantern"><span class="status-icon">✧</span><div class="status-track"><div id="lantern-fill" class="status-fill"></div></div><span id="lantern-label" class="status-value">68 / 100</span></div>
+        <div class="objective-card"><span class="objective-glyph">◈</span><div><span class="hud-overline">CURRENT THREAD</span><p id="objective-text">Follow the old road to Wicker Crossing.</p></div></div>
+        <div class="status-stack" aria-label="Wayfarer status">
+          <div class="status-row status-row--health"><span class="status-icon" aria-hidden="true">♥</span><span class="status-name">VIGOR</span><div class="status-track" role="progressbar" aria-label="Health"><div id="health-fill" class="status-fill"></div></div><span id="health-label" class="status-value">120 / 120</span></div>
+          <div class="status-row status-row--stamina"><span class="status-icon" aria-hidden="true">⌁</span><span class="status-name">STAMINA</span><div class="status-track" role="progressbar" aria-label="Stamina"><div id="stamina-fill" class="status-fill"></div></div><span id="stamina-label" class="status-value">100 / 100</span></div>
+          <div class="status-row status-row--lantern"><span class="status-icon" aria-hidden="true">✧</span><span class="status-name">LANTERN</span><div class="status-track" role="progressbar" aria-label="Lantern charge"><div id="lantern-fill" class="status-fill"></div></div><span id="lantern-label" class="status-value">68 / 100</span></div>
           <div class="resource-row"><span class="resource-icon">◉</span><span>ESSENCE</span><strong id="essence-label">0</strong><span class="resource-divider"></span><span>SHARDS</span><strong id="shard-label">0</strong></div>
         </div>
 
-        <div id="lantern-status" class="lantern-status"><span class="lantern-orb"></span><div><span class="hud-overline">WAYFARER'S LANTERN</span><strong id="lantern-mode">DORMANT</strong></div><span id="lantern-charge" class="lantern-charge">Q — PULSE</span></div>
+        <div id="lantern-status" class="lantern-status"><span class="lantern-orb"></span><div><span class="hud-overline">WAYFARER'S LANTERN</span><strong id="lantern-mode">DORMANT</strong></div><span id="lantern-charge" class="lantern-charge"><kbd data-binding="lanternPulse">Q</kbd> · PULSE</span></div>
+        <div id="ward-buff" class="ward-buff" hidden><span>⬡</span> BASTION FLARE · <strong id="ward-time">7s</strong></div>
 
-        <section id="boss-hud" class="boss-hud" aria-label="Boss health" hidden>
-          <div class="boss-heading"><span class="boss-mark">✦</span><span id="boss-name">MINOKAWA, THE DROWNED SUN</span><span class="boss-phase" id="boss-phase">WINGED OMEN</span></div>
-          <div class="boss-track"><div id="boss-health-fill" class="boss-health-fill"></div><div id="boss-poise-fill" class="boss-poise-fill"></div></div>
-        </section>
+        <section id="boss-hud" class="boss-hud" aria-label="Boss health" hidden><div class="boss-heading"><span class="boss-mark">☼</span><span id="boss-name">MINOKAWA, THE DROWNED SUN</span><span class="boss-phase" id="boss-phase">WINGED OMEN</span></div><div class="boss-track" role="progressbar" aria-label="Minokawa health"><div id="boss-health-fill" class="boss-health-fill"></div><div id="boss-poise-fill" class="boss-poise-fill"></div></div></section>
+        <div id="enemy-lock" class="enemy-lock" hidden><span class="lock-diamond">◇</span><div class="enemy-lock-track"><div id="enemy-health-fill"></div></div><strong id="enemy-lock-name">VALE WOLF</strong></div>
 
-        <div id="enemy-lock" class="enemy-lock" hidden>
-          <span class="lock-diamond">◇</span><div class="enemy-lock-track"><div id="enemy-health-fill"></div></div><strong id="enemy-lock-name">VALE WOLF</strong>
-        </div>
-
-        <div class="quickbar" aria-label="Quick items">
-          <button id="quick-heal" class="quick-slot" type="button" title="Drink a Gloam Draught (R)">
-            <span class="slot-key">R</span><span class="slot-icon slot-icon--flask">◍</span><span class="slot-count" id="flask-count">3</span>
-          </button>
+        <div class="quickbar" aria-label="Quick items and ability">
+          <button id="quick-heal" class="quick-slot" type="button" title="Drink a Gloam Draught"><span class="slot-key" data-binding="quickHeal">R</span><span class="slot-icon slot-icon--flask" aria-hidden="true">◍</span><span class="slot-count" id="flask-count">3</span></button>
           <div class="quick-label"><span>GLOAM DRAUGHT</span><small>RESTORES VIGOR</small></div>
+          <button id="ability-use-button" class="quick-slot ability-slot" type="button" title="Use equipped Lantern ability" disabled><span class="slot-key" data-binding="ability">V</span><span id="ability-slot-icon" class="slot-icon" aria-hidden="true">✧</span></button>
+          <div class="quick-label ability-label"><span id="ability-slot-name">NO ABILITY</span><small id="ability-slot-state">UNLOCK A SKILL</small></div>
         </div>
 
-        <div id="interaction-prompt" class="interaction-prompt" hidden><kbd>E</kbd><span id="interaction-text">REST AT THE LANTERN</span></div>
+        <div id="interaction-prompt" class="interaction-prompt" hidden><kbd data-binding="interact">E</kbd><span id="interaction-text">REST AT THE LANTERN</span></div>
         <div id="toast" class="toast" role="status" aria-live="polite"></div>
         <div id="combat-feedback" class="combat-feedback" aria-hidden="true"></div>
         <div id="crosshair" class="crosshair" aria-hidden="true"><span></span></div>
-
-        <footer class="hud-bottom">
-          <div class="controls-hint"><kbd>W A S D</kbd><span>MOVE</span><kbd>MOUSE</kbd><span>LOOK</span><kbd>SHIFT</kbd><span>RUN</span><kbd>SPACE</kbd><span>ROLL</span><kbd>C</kbd><span>JUMP</span><kbd>L</kbd><span>LANTERN</span><kbd>Q</kbd><span>PULSE</span></div>
-          <div class="combat-hint"><kbd>LMB</kbd><span>STRIKE</span><kbd>H</kbd><span>HEAVY</span><kbd>RMB</kbd><span>GUARD</span><kbd>F</kbd><span>PARRY</span><kbd>TAB</kbd><span>LOCK</span></div>
-        </footer>
+        <footer class="hud-bottom"><div class="controls-hint"><kbd data-binding="moveForward">W</kbd><kbd data-binding="moveLeft">A</kbd><kbd data-binding="moveBack">S</kbd><kbd data-binding="moveRight">D</kbd><span>MOVE</span><kbd>MOUSE</kbd><span>LOOK</span><kbd data-binding="sprint">SHIFT</kbd><span>RUN</span><kbd data-binding="dodge">SPACE</kbd><span>ROLL</span><kbd data-binding="jump">C</kbd><span>JUMP</span><kbd data-binding="lanternToggle">L</kbd><span>LANTERN</span></div><div class="combat-hint"><kbd data-binding="light">J</kbd><span>STRIKE</span><kbd data-binding="heavy">H</kbd><span>HEAVY</span><kbd>RMB</kbd><span>GUARD</span><kbd data-binding="parry">F</kbd><span>PARRY</span><kbd data-binding="lockOn">TAB</kbd><span>LOCK</span></div></footer>
       </div>
 
-      <section id="pause-screen" class="screen screen--pause" hidden>
-        <div class="menu-panel">
-          <span class="hud-overline">THE QUIET BETWEEN</span>
-          <h2>Take a breath.</h2>
-          <p>The vale is still here when you return.</p>
-          <button id="resume-button" class="primary-button" type="button"><span class="button-glyph">✦</span><span>RETURN TO THE VALE</span><span class="button-arrow">→</span></button>
-          <button id="notes-from-pause" class="secondary-button" type="button">OPEN FIELD NOTES <kbd>M</kbd></button>
-          <div class="pause-controls"><span>ESC</span><span>RESUME</span><span class="pause-dash">—</span><span>M</span><span>FIELD NOTES</span></div>
-        </div>
-      </section>
+      <section id="pause-screen" class="screen screen--pause" hidden aria-labelledby="pause-title"><div class="pause-scenery" aria-hidden="true"></div><div class="menu-panel pause-panel"><span class="hud-overline">THE QUIET BETWEEN</span><h2 id="pause-title">Take a breath.</h2><p>The vale is still here when you return.</p><button id="resume-button" class="primary-button" type="button"><span class="button-glyph">✦</span><span>RETURN TO THE VALE</span><span class="button-arrow">→</span></button><button id="notes-from-pause" class="secondary-button" type="button">OPEN THE WAYFARER'S LEDGER <kbd data-binding="notes">M</kbd></button><button id="settings-from-pause" class="secondary-button" type="button">SETTINGS</button><div class="pause-controls"><kbd data-binding="pause">ESC</kbd><span>RESUME</span><span class="pause-dash">—</span><kbd data-binding="notes">M</kbd><span>LEDGER</span></div></div></section>
 
-      <section id="inventory-screen" class="screen screen--panel" hidden aria-labelledby="inventory-title">
-        <div class="menu-panel menu-panel--wide">
-          <div class="panel-heading"><div><span class="hud-overline">WAYFARER'S LEDGER</span><h2 id="inventory-title">Field notes</h2></div><button class="close-button" data-close-panel aria-label="Close field notes">×</button></div>
-          <div class="ledger-grid">
-            <div class="ledger-main">
-              <div class="ledger-section"><span class="section-kicker">THE THREAD AHEAD</span><p id="ledger-objective" class="ledger-quote">Follow the old road to Wicker Crossing.</p></div>
-              <div class="ledger-section"><span class="section-kicker">THE SEVEN PLACES</span><div id="location-list" class="location-list"></div></div>
-              <div class="ledger-section"><span class="section-kicker">LANTERN DISCOVERIES</span><div id="discovery-list" class="discovery-list"></div></div>
-            </div>
-            <aside class="ledger-sidebar">
-              <div class="ledger-section"><span class="section-kicker">WAYFARER</span><div class="stat-line"><span>LEVEL</span><strong id="stat-level">01</strong></div><div class="stat-line"><span>VIGOR</span><strong id="stat-vigor">12</strong><button class="upgrade-button" data-upgrade="vigor" type="button">+</button></div><div class="stat-line"><span>ENDURANCE</span><strong id="stat-endurance">10</strong><button class="upgrade-button" data-upgrade="endurance" type="button">+</button></div><div class="stat-line"><span>ATTUNEMENT</span><strong id="stat-attunement">08</strong><button class="upgrade-button" data-upgrade="attunement" type="button">+</button></div><p class="upgrade-note">Spend essence at a lit shrine.</p></div>
-              <div class="ledger-section"><span class="section-kicker">EQUIPPED</span><div class="equipment-card"><span class="equipment-glyph">╱</span><div><strong>Gloam Oathblade</strong><small>WORN STEEL · +2 POISE</small></div></div><div class="equipment-card"><span class="equipment-glyph equipment-glyph--shield">⬟</span><div><strong>Wayfarer's Buckler</strong><small>OAK &amp; IRON · 67 GUARD</small></div></div></div>
-              <div class="ledger-section inventory-items"><span class="section-kicker">CARRIED</span><div class="item-line"><span>Gloam Draught</span><strong id="inventory-flasks">3</strong></div><div class="item-line"><span>Mothglass Shard</span><strong id="inventory-shards">0</strong></div><div class="item-line"><span>Ember Thread</span><strong id="inventory-thread">0</strong></div></div>
-            </aside>
+      <section id="inventory-screen" class="screen screen--menu" hidden aria-labelledby="menu-title">
+        <div class="menu-veil" aria-hidden="true"></div>
+        <div class="codex-frame">
+          <header class="codex-header"><div class="codex-brand"><span class="codex-lantern">◈</span><div><span class="hud-overline">THE WAYFARER'S LEDGER · REGION 01</span><h2 id="menu-title">Field notes</h2></div></div><div class="codex-header-meta"><span id="menu-resource-summary">0 ESSENCE · 0 SHARDS</span><button id="menu-close" class="close-button" type="button" aria-label="Close ledger">×</button></div></header>
+          <nav id="menu-tabs" class="menu-tabs" aria-label="Ledger sections">
+            <button class="menu-tab is-active" type="button" data-menu-tab="inventory" aria-pressed="true">Inventory</button>
+            <button class="menu-tab" type="button" data-menu-tab="equipment" aria-pressed="false">Equipment</button>
+            <button class="menu-tab" type="button" data-menu-tab="skills" aria-pressed="false">Lantern Skills</button>
+            <button class="menu-tab" type="button" data-menu-tab="map" aria-pressed="false">World Map</button>
+            <button class="menu-tab" type="button" data-menu-tab="bestiary" aria-pressed="false">Bestiary</button>
+            <button class="menu-tab" type="button" data-menu-tab="character" aria-pressed="false">Wayfarer</button>
+            <button class="menu-tab" type="button" data-menu-tab="settings" aria-pressed="false">Settings</button>
+          </nav>
+
+          <div class="codex-body">
+            <section class="menu-pane is-active" data-menu-pane="inventory" aria-label="Inventory">
+              <div class="pane-intro"><span class="section-kicker">WHAT THE ROAD HAS LEFT YOU</span><h3>Carried things</h3><p>Relics, supplies, and the quiet weight of a journey.</p></div>
+              <div class="inventory-layout"><div id="inventory-list" class="inventory-list" role="listbox" aria-label="Carried items"></div><article id="inventory-item-detail" class="item-detail" aria-live="polite"></article></div>
+              <div id="inventory-summary" class="inventory-summary"></div>
+            </section>
+
+            <section class="menu-pane" data-menu-pane="equipment" aria-label="Equipment" hidden>
+              <div class="pane-intro"><span class="section-kicker">THE WAYFARER'S KIT</span><h3>Arms &amp; raiment</h3><p>Equipment shown here reflects the models and combat values currently carried in the vale.</p></div>
+              <div class="equipment-layout"><div id="equipment-slots" class="equipment-slots"></div><aside class="equipment-analysis"><span class="section-kicker">COMBAT READOUT</span><div id="equipment-stat-list" class="derived-list"></div><p class="subtle-note">No alternate equipment has been recovered in this region yet.</p></aside></div>
+            </section>
+
+            <section class="menu-pane" data-menu-pane="skills" aria-label="Lantern Skill Paths" hidden>
+              <div class="pane-intro pane-intro--split"><div><span class="section-kicker">THREE WICKS · ONE WILL</span><h3>Lantern Skill Paths</h3><p>Spend skill points to shape the light. Paths may be woven together; no vow locks you into a class.</p></div><div class="skill-points"><span>AVAILABLE</span><strong id="skill-point-count">0</strong><small>LANTERN SKILL POINTS</small></div></div>
+              <div id="skill-path-picker" class="skill-path-picker" role="tablist" aria-label="Choose a Lantern path"></div>
+              <div class="skills-layout"><div id="skill-tree" class="skill-tree" role="tree" aria-label="Selected path skill tree"></div><aside class="skill-detail" aria-live="polite"><span id="skill-detail-icon" class="skill-detail-icon">✧</span><span id="skill-detail-state" class="section-kicker">INSPECT A FLAME</span><h4 id="skill-detail-title">A path waits</h4><p id="skill-detail-description">Choose a skill to read its vow and requirements.</p><div id="skill-detail-effect" class="skill-effect"></div><div id="skill-detail-requirements" class="skill-requirements"></div><div class="skill-actions"><button id="skill-unlock-button" class="primary-button small-button" type="button" disabled>UNLOCK · 0 POINTS</button><button id="skill-equip-button" class="secondary-button" type="button" hidden>ATTUNE ABILITY</button></div></aside></div>
+              <div id="skill-build-summary" class="skill-build-summary"></div>
+            </section>
+
+            <section class="menu-pane" data-menu-pane="map" aria-label="World Map" hidden>
+              <div class="pane-intro"><span class="section-kicker">INK, ASH &amp; REMEMBERED ROADS</span><h3>The Vale, by lanternlight</h3><p>Only places reached or revealed are named. A faint mark is not a promise of safe passage.</p></div>
+              <div class="map-layout"><div id="world-map" class="world-map" role="img" aria-label="Parchment map of discovered Region 01 locations"></div><aside class="map-detail"><span class="section-kicker">FIELD MARK</span><h4 id="map-location-name">Uncharted ground</h4><p id="map-location-description">No road has been recorded here.</p><div class="map-legend"><span><i class="map-dot map-dot--known"></i> Discovered</span><span><i class="map-dot map-dot--current"></i> Here</span><span><i class="map-dot map-dot--secret"></i> Lantern path</span></div></aside></div>
+              <div class="ledger-section"><span class="section-kicker">LANTERN TRACES</span><div id="discovery-list" class="discovery-list"></div></div>
+            </section>
+
+            <section class="menu-pane" data-menu-pane="bestiary" aria-label="Bestiary" hidden>
+              <div class="pane-intro"><span class="section-kicker">A FIELD GUIDE WRITTEN IN LIGHT</span><h3>Beasts of the Vale</h3><p>Records remain veiled until an encounter or lantern revelation brings them into focus.</p></div>
+              <div class="bestiary-layout"><div id="bestiary-list" class="bestiary-list" role="listbox" aria-label="Discovered creatures"></div><article id="bestiary-detail" class="bestiary-detail" aria-live="polite"></article></div>
+            </section>
+
+            <section class="menu-pane" data-menu-pane="character" aria-label="Wayfarer overview" hidden>
+              <div class="pane-intro"><span class="section-kicker">THE LIGHT DOES NOT CHOOSE FOR YOU</span><h3>Wayfarer</h3><p>Your build is the sum of the flames you have chosen to kindle.</p></div>
+              <div class="character-layout"><div class="character-seal"><span class="character-glyph">◈</span><span class="section-kicker">REGION 01</span><strong id="character-level">JOURNEY MARK 01</strong><span id="character-build-name">Unbound flame</span></div><div><div class="character-stats" id="character-stat-list"></div><div class="character-abilities"><span class="section-kicker">ATTUNED ABILITY</span><strong id="character-ability-name">None</strong><p id="character-ability-description">Unlock an active Lantern skill to attune it here.</p></div><div id="character-path-summary" class="character-path-summary"></div></div></div>
+            </section>
+
+            <section class="menu-pane" data-menu-pane="settings" aria-label="Settings" hidden>
+              <div class="pane-intro"><span class="section-kicker">TUNE THE WAY THE VALE ANSWERS</span><h3>Settings</h3><p>Changes are held on this device. Graphics and camera controls apply immediately.</p></div>
+              <nav id="settings-tabs" class="settings-tabs" aria-label="Settings categories"><button class="settings-tab is-active" data-settings-group="graphics" type="button">Graphics &amp; Display</button><button class="settings-tab" data-settings-group="audio" type="button">Audio</button><button class="settings-tab" data-settings-group="controls" type="button">Controls</button><button class="settings-tab" data-settings-group="gameplay" type="button">Gameplay</button><button class="settings-tab" data-settings-group="accessibility" type="button">Accessibility</button></nav>
+              <div class="settings-group is-active" data-settings-pane="graphics"><div class="settings-grid"><label class="setting-row"><span><strong>Graphics quality</strong><small>Render resolution is adjusted for the current display.</small></span><select id="setting-quality" data-setting="graphicsQuality"><option value="high">High</option><option value="balanced">Balanced</option><option value="low">Low</option></select></label><label class="setting-row"><span><strong>Render scale</strong><small>Lower this on slower devices.</small></span><input id="setting-render-scale" type="range" min="0.65" max="1.35" step="0.05" data-setting="renderScale" /></label><div class="setting-row"><span><strong>Display mode</strong><small>Fullscreen follows browser permission.</small></span><button id="fullscreen-toggle" class="secondary-button settings-button" type="button">ENTER FULLSCREEN</button></div><p class="subtle-note">The canvas adapts to the available screen size; resolution presets are not forced.</p></div></div>
+              <div class="settings-group" data-settings-pane="audio" hidden><div class="settings-grid"><label class="setting-row"><span><strong>Master volume</strong><small>All procedural ambience and interface tones.</small></span><input type="range" min="0" max="1" step="0.01" data-setting="masterVolume" /></label><label class="setting-row"><span><strong>Ambience</strong><small>A restrained, generated lantern-room drone.</small></span><input type="range" min="0" max="1" step="0.01" data-setting="ambienceVolume" /></label><label class="setting-row"><span><strong>Interface effects</strong><small>Selection, confirmation, and discovery tones.</small></span><input type="range" min="0" max="1" step="0.01" data-setting="effectsVolume" /></label><p class="subtle-note">No voiced dialogue or authored score is included in this slice.</p></div></div>
+              <div class="settings-group" data-settings-pane="controls" hidden><div class="settings-controls-layout"><div id="key-binding-list" class="key-binding-list"></div><aside class="controller-card"><span class="controller-glyph">◇</span><span class="section-kicker">GAMEPAD</span><h4>Standard controller map</h4><p>Left stick moves · right stick looks · A jumps · B rolls · X interacts · Y pulses · RB strikes · RT heavy · LB guards · LT parries · D-pad ↑ draught / ↓ ability / ← → targets · Mode toggles lantern · Start pauses · Select ledger.</p><p class="subtle-note">Stick and mouse sensitivity share the same control.</p><button id="reset-bindings-button" class="secondary-button settings-button" type="button">RESTORE DEFAULT KEYS</button></aside></div><p id="rebind-status" class="rebind-status" aria-live="polite"></p></div>
+              <div class="settings-group" data-settings-pane="gameplay" hidden><div class="settings-grid"><label class="setting-row"><span><strong>Mouse &amp; stick sensitivity</strong><small>Adjust the third-person camera response.</small></span><input type="range" min="0.35" max="2.4" step="0.05" data-setting="cameraSensitivity" /></label><label class="setting-row setting-row--check"><span><strong>Show gameplay HUD</strong><small>Critical prompts and boss information remain available.</small></span><input type="checkbox" data-setting="hudVisible" /></label><label class="setting-row setting-row--check"><span><strong>Narrative captions</strong><small>Show discovery and encounter text notifications.</small></span><input type="checkbox" data-setting="subtitles" /></label></div></div>
+              <div class="settings-group" data-settings-pane="accessibility" hidden><div class="settings-grid"><label class="setting-row setting-row--check"><span><strong>Reduce motion</strong><small>Soften menu transitions and decorative movement.</small></span><input type="checkbox" data-setting="reducedMotion" /></label><label class="setting-row setting-row--check"><span><strong>High contrast text</strong><small>Increase text and border contrast across the ledger.</small></span><input type="checkbox" data-setting="highContrast" /></label></div></div>
+            </section>
           </div>
-          <div class="panel-footer"><span>PROGRESS IS HELD IN THE LANTERN'S GLASS</span><kbd>M / ESC</kbd></div>
+          <footer class="codex-footer"><span><span class="footer-flame">◈</span> THE ROAD IS HELD IN THE LANTERN'S GLASS</span><span><kbd data-binding="pause">ESC</kbd> CLOSE · <kbd data-binding="notes">M</kbd> LEDGER</span></footer>
         </div>
       </section>
 
-      <section id="ending-screen" class="screen screen--ending" hidden>
-        <div class="ending-content"><span class="ending-sigil">✦</span><span class="hud-overline">REGION 01 · THREAD COMPLETE</span><h2>The wing folds.<br /><em>The valley listens.</em></h2><p>Minokawa's last shadow passes over the belfry. In its wake, a path of pale light bends toward the distant ridgeline.</p><div class="ending-reward"><span>✧</span><div><small>REWARD RECEIVED</small><strong>Feather of the Drowned Sun</strong></div><span>+ 240 ESSENCE</span></div><button id="ending-return" class="primary-button" type="button"><span class="button-glyph">✦</span><span>RETURN TO THE ROOST</span><span class="button-arrow">→</span></button></div>
-      </section>
+      <section id="ending-screen" class="screen screen--ending" hidden aria-labelledby="ending-title"><div class="ending-content"><span class="ending-sigil">☼</span><span class="hud-overline">REGION 01 · THREAD COMPLETE</span><h2 id="ending-title">The wing folds.<br /><em>The valley listens.</em></h2><p>Minokawa's last shadow passes over the belfry. In its wake, a path of pale light bends toward the distant ridgeline.</p><div class="ending-reward"><span>✧</span><div><small>REWARD RECEIVED</small><strong>Feather of the Drowned Sun</strong></div><span>+ 240 ESSENCE</span></div><button id="ending-return" class="primary-button" type="button"><span class="button-glyph">✦</span><span>RETURN TO THE ROOST</span><span class="button-arrow">→</span></button></div></section>
 
+      <section id="confirm-dialog" class="confirm-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="confirm-title"><div class="confirm-panel"><span class="section-kicker">THE LANTERN ASKS YOU TO BE CERTAIN</span><h2 id="confirm-title">Are you certain?</h2><p id="confirm-message"></p><div class="confirm-actions"><button id="confirm-cancel" class="secondary-button" type="button">KEEP THIS JOURNEY</button><button id="confirm-accept" class="primary-button" type="button">KINDLE ANEW</button></div></div></section>
       <div id="notice-ribbon" class="notice-ribbon" hidden></div>
       <div id="fatal-error" class="fatal-error" hidden role="alert"><strong>The lantern has gone dark.</strong><p id="fatal-message">The 3D scene could not be initialized.</p><button id="retry-button" type="button">RETRY</button></div>
     </main>

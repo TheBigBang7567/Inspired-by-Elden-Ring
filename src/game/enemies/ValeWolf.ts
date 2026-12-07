@@ -247,12 +247,12 @@ export class ValeWolf {
     this.syncRoot();
   }
 
-  takeDamage(amount: number, heavy: boolean): WolfDamageResult {
+  takeDamage(amount: number, heavy: boolean, poiseMultiplier = 1): WolfDamageResult {
     if (!this.isAlive) return { damage: 0, staggered: false, died: false };
     this.alerted = true;
     const damage = Math.max(0, Math.round(amount));
     this.health = Math.max(0, this.health - damage);
-    this.poise = Math.max(0, this.poise - (heavy ? 34 : 22));
+    this.poise = Math.max(0, this.poise - (heavy ? 34 : 22) * Math.max(0.1, poiseMultiplier));
     if (this.health <= 0) {
       this.state = "dead";
       this.stateTime = 0;

@@ -49,7 +49,7 @@ export class LanternSystem {
     this.pulseCooldown = Math.max(0, this.pulseCooldown - dt);
     this.discoveryNoticeCooldown = Math.max(0, this.discoveryNoticeCooldown - dt);
     if (this.isLit) {
-      this.options.stats.lantern = Math.max(0, this.options.stats.lantern - 1.25 * dt);
+      this.options.stats.lantern = Math.max(0, this.options.stats.lantern - 1.25 * this.options.stats.lanternDrainMultiplier * dt);
       if (this.options.stats.lantern <= 0) {
         this.setLit(false, "THE FLAME IS SPENT");
         this.options.hud.showToast("The lantern gutters out.");
@@ -64,7 +64,7 @@ export class LanternSystem {
     for (const site of this.options.world.discoveries) {
       if (site.found) continue;
       const distance = Vector3.Distance(playerPosition, site.position);
-      if (this.isLit && !site.revealed && distance <= site.data.radius * 1.8) {
+      if (this.isLit && !site.revealed && distance <= site.data.radius * 1.8 * this.options.stats.discoveryRangeMultiplier) {
         this.options.world.setLanternDiscoveryRevealed(site.data.id, true);
         if (this.discoveryNoticeCooldown <= 0) {
           this.options.hud.showToast(`The lantern reveals ${site.data.name}.`, 2200);
@@ -92,7 +92,8 @@ export class LanternSystem {
       this.options.hud.showToast("The lantern is still gathering its breath.", 900);
       return false;
     }
-    if (!this.options.stats.spendLantern(17)) {
+    const pulseCost = Math.ceil(17 * this.options.stats.lanternPulseCostMultiplier);
+    if (!this.options.stats.spendLantern(pulseCost)) {
       this.options.hud.showToast("Not enough lantern charge.");
       return false;
     }
@@ -103,7 +104,7 @@ export class LanternSystem {
     for (const site of this.options.world.discoveries) {
       if (site.found) continue;
       const distance = Vector3.Distance(position, site.position);
-      if (distance <= site.data.radius + 13) {
+      if (distance <= (site.data.radius + 13) * this.options.stats.discoveryRangeMultiplier) {
         this.options.world.setLanternDiscoveryRevealed(site.data.id, true);
         discovered = true;
       }
@@ -128,7 +129,7 @@ export class LanternSystem {
   }
 
   findNearbyDiscovery(position: Vector3, radius = 4.2): DiscoverySite | null {
-    return this.options.world.findNearbyDiscovery(position, radius);
+    return this.options.world.findNearbyDiscovery(position, radius * this.options.stats.discoveryRangeMultiplier);
   }
 
   collect(site: DiscoverySite): boolean {

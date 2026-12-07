@@ -59,6 +59,8 @@ test("save manager round-trips a versioned progress snapshot and clears it", () 
   const saves = new SaveManager(storage);
   const stats = new PlayerStats();
   stats.addEssence(140);
+  stats.addLanternSkillPoints(2);
+  stats.unlockLanternSkill("ember-edge", 1);
   const saved = saves.save({
     stats: stats.toJSON(),
     discoveredLocations: ["ashen-gate", "wicker-crossing"],
@@ -67,12 +69,20 @@ test("save manager round-trips a versioned progress snapshot and clears it", () 
     bossDefeated: false,
     checkpointId: "ashen-gate",
     shortcutOpened: false,
+    discoveredCreatures: ["vale-wolf"],
+    knownCreatureWeaknesses: ["vale-wolf"],
+    lanternRevealedCreatures: [],
   });
   assert.equal(saved, true);
   const restored = saves.load();
   assert.equal(restored?.version, 1);
   assert.equal(restored?.stats.essence, 140);
+  assert.equal(restored?.stats.lanternSkillPoints, 1);
+  assert.deepEqual(restored?.stats.unlockedSkills, ["ember-edge"]);
   assert.deepEqual(restored?.foundDiscoveries, ["mothglass-cache"]);
+  assert.deepEqual(restored?.discoveredCreatures, ["vale-wolf"]);
+  assert.deepEqual(restored?.knownCreatureWeaknesses, ["vale-wolf"]);
+  assert.deepEqual(restored?.lanternRevealedCreatures, []);
   saves.clear();
   assert.equal(saves.load(), null);
 });

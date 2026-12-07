@@ -1,6 +1,6 @@
 # Lantern Vale
 
-Lantern Vale is a TypeScript-first, browser-based third-person dark-fantasy action RPG slice. It uses Vite, Babylon.js, Havok, local GLB models, and HTML/CSS UI; it does not use React, Three.js, or a hosted game engine.
+Lantern Vale is a TypeScript-first, browser-based third-person dark-fantasy action RPG slice. It uses Vite, Babylon.js, Havok, local GLB models, and a custom HTML/CSS UI; it does not use React, Three.js, or a hosted game engine.
 
 ## Run locally
 
@@ -39,19 +39,25 @@ The scene is rendered with Babylon.js and Havok. Models are loaded from `public/
 | `Z` / `X` | Cycle lock-on target |
 | `L` | Toggle the Wayfarer's Lantern |
 | `Q` | Lantern pulse |
+| `V` | Use the equipped active Lantern skill |
 | `E` | Collect a revealed trace or rest at a checkpoint |
 | `R` | Use a Gloam Draught |
-| `M` | Field notes and attribute ledger |
-| `Escape` | Pause / resume |
+| `M` | Open the Wayfarer's Ledger |
+| `Escape` | Pause / close a menu / resume |
+
+A standard gamepad is supported (left stick move, right stick look, A jump, B dodge, X interact, Y pulse, RB light attack, RT heavy, LB guard, LT parry, D-pad up quick item, down active skill, left/right target cycle, Mode toggles lantern, Start pause, Select ledger). Menus use the same previous/next and accept inputs: `Z` / `X` plus `C` / `E` on keyboard, or D-pad plus `A` / `X` on gamepad. Keyboard bindings can be changed from Settings; mouse/stick sensitivity is shared.
 
 ## Current slice
 
-- Region 01 is a connected, procedurally terrain-painted valley with a Wicker Crossing, several settlements and landmarks, two lantern checkpoints, lantern-discovered traces, and a revealed causeway.
+- Region 01 is a connected, procedurally terrain-painted valley with Wicker Crossing, settlements and landmarks, two lantern checkpoints, lantern-discovered traces, and a revealed causeway.
 - The Wayfarer has a third-person Havok character controller, stamina, light/heavy attacks, jumping, dodge invulnerability, guard, parry, healing, checkpoints, and local save data.
-- Vale Wolves use the local animated wolf model with chase, wind-up, bite, recovery, stagger, death, lock-on, and combat rewards.
-- Minokawa, the Drowned Sun, is an original procedural avian boss with telegraphed swoops and talon sweeps, a lantern-triggered crash/vulnerability loop, phases, and a completion reward. It is intentionally not described as an imported or licensed bird model.
-- Progression, field notes, localStorage saves, and combat-math tests are implemented.
+- The adaptive HUD keeps location and lantern context legible during exploration, then brings combat resources, engaged enemy health, and boss health forward while danger is near.
+- The full-screen Wayfarer's Ledger contains Inventory, Equipment, Lantern Skills, World Map, Bestiary, Wayfarer overview, and Settings. Inventory/resources and map discoveries are bound to current game/save data. The starting equipment is the only equipment set available in Region 01; no alternate gear is fabricated as loot.
+- Three flexible Lantern Skill Paths—Offense, Defense, and Utility—each have prerequisite-linked passives and active techniques. Wolves and the Region 01 boss award Lantern Skill Points. Skills can be mixed across paths; passive effects change combat/exploration, while attuned active skills are usable in-game with `V`.
+- Bestiary names and field records unlock through encounters; weaknesses and lantern traces are revealed through defeats or nearby lantern pulses. Entries are concealed until discovered, and Minokawa remains the original avian guardian of Region 01—not the final boss of the full game.
+- Settings persist locally and apply graphics quality/render scale, fullscreen, camera sensitivity, audio levels for generated ambience/UI tones, keyboard bindings, HUD visibility, captions, reduced motion, and higher-contrast text.
+- Vale Wolves use the local animated wolf model with chase, wind-up, bite, recovery, stagger, death, lock-on, and combat rewards. Minokawa, the Drowned Sun, is an original procedural avian boss with telegraphed swoops and talon sweeps, a lantern-triggered crash/vulnerability loop, phases, and a completion reward.
 
 ## Scope and verification notes
 
-This repository began without a JavaScript game source tree; the project application and test code are TypeScript rather than a direct port of an existing JavaScript game. Verification is reported per milestone: `typecheck`, tests, and production build do not replace a real browser playthrough. No claim of measured frame rate, full content completion, external asset rigging, or audio implementation should be inferred from a successful build.
+This repository began without a JavaScript game source tree; the application and test code are TypeScript rather than a direct port of an existing JavaScript game. The current work is a Region 01 slice, not a full open-world campaign. The interface has passed TypeScript checks, automated tests, and a production build, but these do not replace a real browser playthrough. No measured frame rate or device-by-device performance profile has been recorded; the current slice also has no authored soundtrack or voiced dialogue. Asset provenance and rigging caveats remain in the asset manifest and license record.

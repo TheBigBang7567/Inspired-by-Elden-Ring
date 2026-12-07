@@ -176,11 +176,11 @@ export class MinokawaBoss {
     return null;
   }
 
-  takeDamage(amount: number, heavy: boolean): { hit: boolean; damage: number; defeated: boolean } {
+  takeDamage(amount: number, heavy: boolean, poiseMultiplier = 1): { hit: boolean; damage: number; defeated: boolean } {
     if (!this.alive) return { hit: false, damage: 0, defeated: false };
     const raw = Math.max(0, amount);
     if (!this.vulnerable) {
-      this.poise = Math.max(0, this.poise - raw * (heavy ? 0.45 : 0.22));
+      this.poise = Math.max(0, this.poise - raw * (heavy ? 0.45 : 0.22) * Math.max(0.1, poiseMultiplier));
       if (this.poise <= 0 && this.state !== "crash") {
         this.state = "crash";
         this.stateTime = 0;
@@ -192,7 +192,7 @@ export class MinokawaBoss {
     const damage = Math.round(raw * (heavy ? 1.28 : 1));
     this.health = Math.max(0, this.health - damage);
     this.phase = this.health / this.maxHealth <= 0.52 ? 2 : 1;
-    this.poise = Math.max(0, this.poise - (heavy ? 28 : 18));
+    this.poise = Math.max(0, this.poise - (heavy ? 28 : 18) * Math.max(0.1, poiseMultiplier));
     this.options.onSignal("hurt");
     if (this.health <= 0) {
       this.alive = false;

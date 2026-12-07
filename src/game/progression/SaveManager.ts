@@ -9,6 +9,9 @@ export interface GameSaveData {
   bossDefeated: boolean;
   checkpointId: string;
   shortcutOpened: boolean;
+  discoveredCreatures?: string[];
+  knownCreatureWeaknesses?: string[];
+  lanternRevealedCreatures?: string[];
   updatedAt: number;
 }
 
@@ -79,5 +82,8 @@ function isGameSaveData(value: unknown): value is GameSaveData {
     && Array.isArray(record.defeatedEnemies)
     && typeof record.bossDefeated === "boolean"
     && typeof record.checkpointId === "string"
-    && typeof record.shortcutOpened === "boolean";
+    && typeof record.shortcutOpened === "boolean"
+    && (record.discoveredCreatures === undefined || Array.isArray(record.discoveredCreatures))
+    && (record.knownCreatureWeaknesses === undefined || Array.isArray(record.knownCreatureWeaknesses))
+    && (record.lanternRevealedCreatures === undefined || Array.isArray(record.lanternRevealedCreatures));
 }

@@ -11,13 +11,16 @@ import { HavokPlugin } from "@babylonjs/core/Physics/v2/Plugins/havokPlugin";
 import { AssetManager, type AssetKey } from "./core/AssetManager";
 import { InputManager, type InputFrame } from "./core/InputManager";
 import { REGION_LOCATIONS } from "./data/Region01";
+import { BESTIARY } from "./data/Bestiary";
 import { EnemyManager } from "./enemies/EnemyManager";
 import { MinokawaBoss, type BossAttackEvent } from "./enemies/MinokawaBoss";
 import type { WolfAttackEvent } from "./enemies/ValeWolf";
 import { ThirdPersonCamera, type CameraTarget } from "./camera/ThirdPersonCamera";
 import { LanternSystem } from "./lantern/LanternSystem";
 import { PlayerController } from "./player/PlayerController";
-import { PlayerStats, type AttributeName } from "./progression/PlayerStats";
+import { PlayerStats } from "./progression/PlayerStats";
+import { canEquipSkill, skillById, unlockSkill } from "./progression/LanternSkillPaths";
+import type { GameSettings } from "./ui/GameSettings";
 import { SaveManager } from "./progression/SaveManager";
 import { isInsideAttackVolume } from "./systems/CombatMath";
 import { HUD } from "./ui/HUD";
@@ -25,6 +28,7 @@ import { WorldBuilder, type CheckpointSite, type WorldBuildResult } from "./worl
 
 const START_LOCATION_ID = "ashen-gate";
 const BOSS_TARGET_ID = "minokawa";
+const BESTIARY_IDS = new Set(BESTIARY.map((entry) => entry.id));
 const WARM_ASSETS: readonly AssetKey[] = [
   "player", "wolf", "sword", "shield",
   "treeA", "treeB", "deadTree", "mossRockA", "mossRockB", "stump",
@@ -50,6 +54,9 @@ export class LanternValeGame {
   private lantern!: LanternSystem;
   private readonly knownLocations = new Set<string>([START_LOCATION_ID]);
   private readonly foundDiscoveries = new Set<string>();
+  private readonly discoveredCreatures = new Set<string>();
+  private readonly knownCreatureWeaknesses = new Set<string>();
+  private readonly lanternRevealedCreatures = new Set<string>();
   private readonly defeatedEnemies = new Set<string>();
   private currentLocationId = START_LOCATION_ID;
   private currentCheckpointId = START_LOCATION_ID;
@@ -68,6 +75,9 @@ export class LanternValeGame {
   private saveTimer = 0;
   private deathTimer = 0;
   private deathNoticeShown = false;
+  private combatAttentionTimer = 0;
+  private abilityCooldownTimer = 0;
+  private wardUiTimer = 0;
   private loadingProgress = 0;
 
   private constructor(
@@ -107,9 +117,15 @@ export class LanternValeGame {
 
     this.hud.onStart = () => this.start();
     this.hud.onResume = () => this.resume();
-    this.hud.onUseFlask = () => this.useFlask();
+    this.hud.onNewJourney = () => this.beginNewJourney();
+    this.hud.onUseFlask = () => this.useFlask(true);
     this.hud.onToggleNotes = () => this.toggleNotes();
-    this.hud.onUpgrade = (attribute) => this.upgrade(attribute);
+    this.hud.onUnlockSkill = (skillId) => this.unlockLanternSkill(skillId);
+    this.hud.onEquipAbility = (skillId) => this.equipLanternAbility(skillId);
+    this.hud.onUseAbility = () => this.useEquippedAbility();
+    this.hud.onSettingsChange = (settings) => this.applySettings(settings);
+    this.hud.onRebind = (action, code) => this.input.setBinding(action, code);
+    this.hud.onResetBindings = () => this.input.resetBindings();
     this.hud.onEndingReturn = () => this.returnFromEnding();
   }
 
@@ -137,6 +153,7 @@ export class LanternValeGame {
     if (this.disposed) return;
     this.disposed = true;
     this.input.dispose();
+    this.hud.dispose();
     this.lantern?.dispose();
     this.enemies?.dispose();
     this.boss?.dispose();
@@ -190,9 +207,24 @@ export class LanternValeGame {
       this.foundDiscoveries.add("pale-causeway");
       this.world.setDiscoveryFound("pale-causeway");
     }
+    this.discoveredCreatures.clear();
+    for (const id of saved?.discoveredCreatures ?? []) this.discoveredCreatures.add(id);
+    this.knownCreatureWeaknesses.clear();
+    for (const id of saved?.knownCreatureWeaknesses ?? []) this.knownCreatureWeaknesses.add(id);
+    this.lanternRevealedCreatures.clear();
+    for (const id of saved?.lanternRevealedCreatures ?? []) this.lanternRevealedCreatures.add(id);
     this.defeatedEnemies.clear();
     for (const id of saved?.defeatedEnemies ?? []) this.defeatedEnemies.add(id);
     this.bossDefeated = saved?.bossDefeated ?? false;
+    if (this.defeatedEnemies.size > 0) {
+      this.discoveredCreatures.add("vale-wolf");
+      this.knownCreatureWeaknesses.add("vale-wolf");
+    }
+    if (this.bossDefeated) {
+      this.discoveredCreatures.add("minokawa");
+      this.knownCreatureWeaknesses.add("minokawa");
+      this.lanternRevealedCreatures.add("minokawa");
+    }
 
     const spawn = this.spawnPosition(this.currentCheckpointId);
     this.player = await PlayerController.create({
@@ -205,6 +237,7 @@ export class LanternValeGame {
       onAction: (message) => this.hud.showToast(message, 1200),
     });
     this.camera = new ThirdPersonCamera(this.scene, this.canvas, this.player.feetPosition);
+    this.applySettings(this.hud.settings);
 
     this.boss = new MinokawaBoss({
       scene: this.scene,
@@ -256,14 +289,18 @@ export class LanternValeGame {
     this.knownLocations.add(this.currentLocationId);
     this.hud.setKnownLocations([...this.knownLocations]);
     this.hud.setFoundDiscoveries([...this.foundDiscoveries]);
+    this.hud.setBestiaryProgress([...this.discoveredCreatures], [...this.knownCreatureWeaknesses], [...this.lanternRevealedCreatures]);
+    this.hud.setBossDefeated(this.bossDefeated);
+    this.hud.setBindings(this.input.getBindings());
     this.hud.setRegion(this.currentLocationId);
     const initialLocation = REGION_LOCATIONS.find((location) => location.id === this.currentLocationId);
     if (initialLocation) this.hud.setObjective(initialLocation.objective);
     this.hud.setLantern(false, "DORMANT");
     this.refreshHud();
     this.hud.setLoading(100, "The road is open");
-    this.hud.setReady();
-    this.input.setEnabled(false);
+    this.hud.setReady(Boolean(saved));
+    // Input stays live for title-screen keyboard/gamepad focus navigation; gameplay is gated by gameStarted.
+    this.input.setEnabled(true);
   }
 
   private startRenderLoop(): void {
@@ -280,6 +317,9 @@ export class LanternValeGame {
       this.handleMenuInput(input);
       if (!this.paused && !this.notesOpen && !this.endingModal) this.updateGame(input, dt);
       else if (this.endingModal && this.bossDefeated) this.boss.update(this.player.feetPosition, dt);
+    } else {
+      const input = this.input.readFrame();
+      this.hud.navigateMainMenu(input.targetPreviousPressed, input.targetNextPressed, input.jumpPressed || input.interactPressed);
     }
     this.scene.render();
   }
@@ -288,6 +328,8 @@ export class LanternValeGame {
     this.elapsed += dt;
     this.hudTimer += dt;
     this.saveTimer += dt;
+    this.abilityCooldownTimer = Math.max(0, this.abilityCooldownTimer - dt);
+    this.wardUiTimer = Math.max(0, this.wardUiTimer - dt);
 
     this.camera.update(this.player.feetPosition, input.mouseDeltaX, input.mouseDeltaY, dt);
     this.updateTargetInput(input);
@@ -295,8 +337,9 @@ export class LanternValeGame {
     this.faceLockedTarget();
 
     if (input.lanternTogglePressed) this.lantern.toggle();
-    if (input.lanternPulsePressed) this.lantern.pulse();
+    if (input.lanternPulsePressed) this.pulseLantern();
     if (input.quickHealPressed) this.useFlask();
+    if (input.abilityPressed) this.useEquippedAbility();
     if (input.interactPressed) this.interact();
 
     const playerPosition = this.player.feetPosition;
@@ -308,6 +351,18 @@ export class LanternValeGame {
     this.updateInteractionPrompt(playerPosition);
     this.refreshLockTarget();
 
+    if (this.enemies.enemies.some((enemy) => enemy.canBeLockedOn && Vector3.DistanceSquared(enemy.position, playerPosition) < 20 * 20)) {
+      this.discoverCreature("vale-wolf");
+    }
+    if (this.boss.alive && this.boss.state !== "dormant") this.discoverCreature("minokawa");
+    const threatened = Boolean(this.lockedTargetId)
+      || this.player.activeAttack !== null
+      || this.enemies.enemies.some((enemy) => enemy.canBeLockedOn && (enemy.state !== "idle" || Vector3.DistanceSquared(enemy.position, playerPosition) < 11 * 11))
+      || (this.boss.alive && this.boss.state !== "dormant");
+    if (threatened) this.combatAttentionTimer = 5.5;
+    else this.combatAttentionTimer = Math.max(0, this.combatAttentionTimer - dt);
+    this.hud.setCombatMode(this.combatAttentionTimer > 0);
+
     if (!this.player.isAlive) this.updateDeath(dt);
     else if (this.deathTimer > 0) {
       this.deathTimer = 0;
@@ -316,6 +371,8 @@ export class LanternValeGame {
 
     if (this.hudTimer >= 0.11) {
       this.hudTimer = 0;
+      this.hud.setAbilityState(this.abilityCooldownTimer);
+      this.hud.setWardRemaining(this.wardUiTimer);
       this.refreshHud();
     }
     if (this.saveTimer >= 18) {
@@ -326,11 +383,157 @@ export class LanternValeGame {
 
   private handleMenuInput(input: InputFrame): void {
     if (this.endingModal) return;
-    if (input.notesPressed) this.toggleNotes();
-    if (input.pausePressed) {
-      if (this.notesOpen) this.closeNotes();
-      else this.togglePause();
+    if (this.notesOpen) {
+      if (input.pausePressed || input.notesPressed || input.dodgePressed) {
+        this.closeNotes();
+        return;
+      }
+      this.hud.navigateLedger(input.targetPreviousPressed, input.targetNextPressed, input.jumpPressed || input.interactPressed, false);
+      return;
     }
+    if (this.paused) {
+      if (input.notesPressed) {
+        this.toggleNotes();
+        return;
+      }
+      if (input.pausePressed || input.dodgePressed) {
+        this.togglePause();
+        return;
+      }
+      this.hud.navigatePause(input.targetPreviousPressed, input.targetNextPressed, input.jumpPressed || input.interactPressed);
+      return;
+    }
+    if (input.notesPressed) this.toggleNotes();
+    if (input.pausePressed) this.togglePause();
+  }
+
+  private beginNewJourney(): void {
+    this.saveManager.clear();
+    window.location.reload();
+  }
+
+  private applySettings(settings: Readonly<GameSettings>): void {
+    const renderScale = settings.renderScale;
+    const hardwareScale = Math.min(1.8, Math.max(1, window.devicePixelRatio / (1.35 * renderScale)));
+    this.engine.setHardwareScalingLevel(hardwareScale);
+    this.engine.resize();
+    this.camera?.setSensitivity(settings.cameraSensitivity);
+    if (settings.graphicsQuality === "low") {
+      this.shadowGenerator.useBlurExponentialShadowMap = false;
+      this.shadowGenerator.useExponentialShadowMap = true;
+    } else {
+      this.shadowGenerator.useBlurExponentialShadowMap = true;
+      this.shadowGenerator.blurKernel = settings.graphicsQuality === "high" ? 22 : 14;
+    }
+  }
+
+  private unlockLanternSkill(skillId: string): void {
+    if (!this.gameStarted || this.endingModal) return;
+    const skill = skillById(skillId);
+    if (!skill || !unlockSkill(this.stats, skillId)) {
+      this.hud.showToast("The lantern has not gathered the points or prerequisites for that vow.");
+      return;
+    }
+    this.hud.showToast(`${skill.name} kindled · ${skill.cost} Lantern Skill ${skill.cost === 1 ? "Point" : "Points"}.`, 2200);
+    this.refreshHud();
+    this.persistProgress();
+  }
+
+  private equipLanternAbility(skillId: string | null): void {
+    if (skillId !== null && !canEquipSkill(this.stats, skillId)) {
+      this.hud.showToast("Only an unlocked active Lantern skill can be attuned.");
+      return;
+    }
+    this.stats.equipAbility(skillId);
+    const name = skillId ? skillById(skillId)?.name : null;
+    this.hud.showToast(name ? `${name} attuned to the lantern.` : "The lantern ability is no longer attuned.", 1800);
+    this.refreshHud();
+    this.persistProgress();
+  }
+
+  private useEquippedAbility(): void {
+    if (!this.gameStarted || this.paused || this.notesOpen || this.endingModal || !this.player.isAlive) return;
+    const skill = skillById(this.stats.equippedAbilityId ?? "");
+    if (!skill || skill.kind !== "active") {
+      this.hud.showToast("No active Lantern skill is attuned.", 1200);
+      return;
+    }
+    if (this.abilityCooldownTimer > 0) {
+      this.hud.showToast(`The lantern is still gathering its breath · ${this.abilityCooldownTimer.toFixed(1)}s.`, 1100);
+      return;
+    }
+    if (skill.id === "cinder-lance") {
+      if (!this.stats.spendLantern(14)) {
+        this.hud.showToast("Cinder Lance needs 14 lantern charge.");
+        return;
+      }
+      this.abilityCooldownTimer = 12;
+      const position = this.player.feetPosition;
+      let struck = 0;
+      for (const enemy of this.enemies.enemies) {
+        if (!enemy.canBeLockedOn || Vector3.DistanceSquared(position, enemy.position) > 7 * 7) continue;
+        const result = enemy.takeDamage(this.stats.attackPower * 1.45, true, this.stats.poiseDamageMultiplier);
+        if (result.damage > 0) struck += 1;
+      }
+      if (this.boss.alive && Vector3.DistanceSquared(position, this.boss.position) <= 8 * 8) {
+        const result = this.boss.takeDamage(this.stats.attackPower * 1.45, true, this.stats.poiseDamageMultiplier);
+        if (result.hit) struck += 1;
+      }
+      this.hud.showCombatFeedback(struck > 0 ? `Cinder Lance · ${struck} struck` : "Cinder Lance · the flame crosses empty ground");
+      this.combatAttentionTimer = 5.5;
+    } else if (skill.id === "bastion-flare") {
+      if (!this.stats.spendLantern(12)) {
+        this.hud.showToast("Bastion Flare needs 12 lantern charge.");
+        return;
+      }
+      this.stats.activateProtectiveWard(7);
+      this.wardUiTimer = 7;
+      this.abilityCooldownTimer = 17;
+      this.hud.showToast("BASTION FLARE · the lantern takes the next blow.", 2100);
+    } else if (skill.id === "truthwake") {
+      if (!this.lantern.pulse()) return;
+      this.stats.restoreLantern(8);
+      this.stats.stamina = Math.min(this.stats.maxStamina, this.stats.stamina + 20);
+      this.abilityCooldownTimer = 8;
+      this.hud.showToast("TRUTHWAKE · the echo returns 8 lantern charge and 20 stamina.", 2200);
+    } else {
+      this.hud.showToast("This Lantern skill has no active technique in the current region.");
+      return;
+    }
+    this.hud.setAbilityState(this.abilityCooldownTimer);
+    this.refreshHud();
+    this.persistProgress();
+  }
+
+  private discoverCreature(id: string): void {
+    if (this.discoveredCreatures.has(id) || !BESTIARY_IDS.has(id)) return;
+    this.discoveredCreatures.add(id);
+    this.hud.setBestiaryProgress([...this.discoveredCreatures], [...this.knownCreatureWeaknesses], [...this.lanternRevealedCreatures]);
+    const name = id === "minokawa" ? "Minokawa, the Drowned Sun" : "Vale Wolf";
+    this.hud.showToast(`BESTIARY REVEALED · ${name}`, 2600);
+    this.hud.audio.playUiNote("discover");
+    this.persistProgress();
+  }
+
+  private recordCreatureKnowledge(id: string, weakness: boolean, lantern: boolean): void {
+    if (!BESTIARY_IDS.has(id)) return;
+    this.discoverCreature(id);
+    let changed = false;
+    if (weakness && !this.knownCreatureWeaknesses.has(id)) {
+      this.knownCreatureWeaknesses.add(id);
+      changed = true;
+    }
+    if (lantern && !this.lanternRevealedCreatures.has(id)) {
+      this.lanternRevealedCreatures.add(id);
+      changed = true;
+    }
+    if (!changed) return;
+    this.hud.setBestiaryProgress([...this.discoveredCreatures], [...this.knownCreatureWeaknesses], [...this.lanternRevealedCreatures]);
+    const record = weakness && lantern
+      ? "BESTIARY UPDATED · WEAKNESS AND LANTERN TRACE RECORDED"
+      : weakness ? "BESTIARY UPDATED · WEAKNESS CONFIRMED" : "THE LANTERN RECORDS A HIDDEN CREATURE TRACE.";
+    this.hud.showToast(record, 1900);
+    this.persistProgress();
   }
 
   private start(): void {
@@ -346,7 +549,7 @@ export class LanternValeGame {
     this.player.setInputEnabled(true);
     this.canvas.focus({ preventScroll: true });
     this.requestPointerLock();
-    this.hud.showToast("WASD to walk · H to charge · Q to call the lantern", 3200);
+    this.hud.showToast("The Vale is open. Follow the old road; the lantern remembers what was lost.", 3200);
     if (this.bossDefeated) {
       this.endingModal = true;
       this.hud.showEnding();
@@ -410,30 +613,23 @@ export class LanternValeGame {
     this.hud.showToast("The roost is quiet. The vale remains yours to walk.", 2600);
   }
 
-  private useFlask(): void {
-    if (!this.gameStarted || this.paused || this.notesOpen || this.endingModal) return;
+  private pulseLantern(): void {
+    const position = this.player.feetPosition;
+    const wolfNear = this.enemies.enemies.some((enemy) => enemy.canBeLockedOn && Vector3.DistanceSquared(position, enemy.position) <= 11.5 * 11.5);
+    const minokawaNear = this.boss.alive && Vector3.DistanceSquared(position, this.boss.position) <= 11.5 * 11.5;
+    if (!this.lantern.pulse()) return;
+    if (wolfNear) this.recordCreatureKnowledge("vale-wolf", false, true);
+    if (minokawaNear) this.recordCreatureKnowledge("minokawa", false, true);
+  }
+
+  private useFlask(fromMenu = false): void {
+    if (!this.gameStarted || this.paused && !fromMenu || this.notesOpen && !fromMenu || this.endingModal) return;
     if (!this.player.isAlive) return;
     if (!this.stats.useFlask()) {
       this.hud.showToast(this.stats.flasks <= 0 ? "No Gloam Draughts remain." : "Your vigor is already whole.", 1500);
       return;
     }
     this.hud.showCombatFeedback("Gloam Draught");
-    this.refreshHud();
-    this.persistProgress();
-  }
-
-  private upgrade(attribute: AttributeName): void {
-    if (!this.gameStarted || this.paused || this.endingModal) return;
-    const checkpoint = this.world.findNearbyCheckpoint(this.player.feetPosition, 5.2);
-    if (checkpoint?.id !== "unmoored-shrine") {
-      this.hud.showToast("Attribute vows can only be made at the Unmoored Shrine.");
-      return;
-    }
-    if (!this.stats.upgrade(attribute)) {
-      this.hud.showToast(`You need ${this.stats.nextLevelCost} essence for another vow.`);
-      return;
-    }
-    this.hud.showToast(`${attribute.toUpperCase()} rises. The lantern remembers.`, 1900);
     this.refreshHud();
     this.persistProgress();
   }
@@ -542,7 +738,7 @@ export class LanternValeGame {
       if (!enemy.canBeLockedOn || attack.hitIds.has(enemy.id)) continue;
       if (!isInsideAttackVolume(origin, forward, enemy.targetPosition, attack)) continue;
       attack.hitIds.add(enemy.id);
-      const result = enemy.takeDamage(attack.damage, heavy);
+      const result = enemy.takeDamage(attack.damage, heavy, this.stats.poiseDamageMultiplier);
       this.hud.showCombatFeedback(result.died ? "Hunter felled" : `${Math.round(result.damage)} · ${enemy.name}`);
       if (result.staggered) this.hud.showToast(`${enemy.name} staggers.`, 950);
     }
@@ -550,7 +746,7 @@ export class LanternValeGame {
     if (this.boss.alive && !attack.hitIds.has(BOSS_TARGET_ID)
       && isInsideAttackVolume(origin, forward, this.boss.position, attack)) {
       attack.hitIds.add(BOSS_TARGET_ID);
-      const result = this.boss.takeDamage(attack.damage, heavy);
+      const result = this.boss.takeDamage(attack.damage, heavy, this.stats.poiseDamageMultiplier);
       if (result.hit) {
         this.hud.showCombatFeedback(`${result.damage} · MINOKAWA`);
         if (result.defeated) this.onBossDefeated();
@@ -573,10 +769,12 @@ export class LanternValeGame {
     if (!this.player?.isAlive) return;
     const volume = { reach: event.reach, radius: 0.45, forwardDot: 0.18, verticalTolerance: 1.8 };
     if (!isInsideAttackVolume(event.position, event.forward, this.player.feetPosition, volume)) return;
+    this.combatAttentionTimer = 5.5;
+    this.hud.setCombatMode(true);
     const result = this.player.receiveDamage(event.damage);
     if (result.parried) {
       const enemy = this.enemies.findById(event.wolfId);
-      enemy?.takeDamage(36, true);
+      enemy?.takeDamage(36 * this.stats.counterattackMultiplier, true, this.stats.poiseDamageMultiplier);
       this.hud.showCombatFeedback("Parry · the hunter breaks");
     } else if (result.blocked) {
       this.hud.showCombatFeedback("Guard holds");
@@ -591,9 +789,11 @@ export class LanternValeGame {
     const dx = playerPosition.x - event.position.x;
     const dz = playerPosition.z - event.position.z;
     if (dx * dx + dz * dz > event.radius * event.radius) return;
+    this.combatAttentionTimer = 5.5;
+    this.hud.setCombatMode(true);
     const result = this.player.receiveDamage(event.damage);
     if (result.parried) {
-      const counter = this.boss.takeDamage(42, true);
+      const counter = this.boss.takeDamage(42 * this.stats.counterattackMultiplier, true, this.stats.poiseDamageMultiplier);
       this.hud.showCombatFeedback(counter.hit ? "Parry · exposed heart" : "Parry · talons turned");
     } else if (result.blocked) {
       this.hud.showCombatFeedback("Guard holds the impact");
@@ -605,9 +805,11 @@ export class LanternValeGame {
   private handleEnemyDeath(id: string, position: Vector3): void {
     if (this.defeatedEnemies.has(id)) return;
     this.defeatedEnemies.add(id);
+    this.recordCreatureKnowledge("vale-wolf", true, false);
     this.stats.addEssence(26);
+    this.stats.addLanternSkillPoints(1);
     this.stats.restoreLantern(5);
-    this.hud.showToast("A hunter's echo fades · 26 essence", 2200);
+    this.hud.showToast("A hunter's echo fades · 26 essence · 1 Lantern Skill Point", 2500);
     this.hud.showCombatFeedback("Vale Wolf · fallen");
     this.persistProgress();
     void position;
@@ -616,12 +818,16 @@ export class LanternValeGame {
   private handleBossSignal(signal: "awakening" | "telegraph" | "crash" | "recovery" | "hurt" | "defeated"): void {
     switch (signal) {
       case "awakening":
+        this.discoverCreature("minokawa");
+        this.combatAttentionTimer = 7;
+        this.hud.setCombatMode(true);
         this.hud.showToast("MINOKAWA, THE DROWNED SUN", 3000);
         break;
       case "telegraph":
         this.hud.showToast("A vast shadow gathers its wings.", 1100);
         break;
       case "crash":
+        this.recordCreatureKnowledge("minokawa", true, true);
         this.hud.showToast("The sun falls from the sky — strike the exposed heart.", 2200);
         break;
       case "recovery":
@@ -642,6 +848,9 @@ export class LanternValeGame {
     if (this.bossDefeated) return;
     this.bossDefeated = true;
     this.stats.addEssence(240);
+    this.stats.addLanternSkillPoints(3);
+    this.recordCreatureKnowledge("minokawa", true, true);
+    this.hud.setBossDefeated(true);
     this.knownLocations.add("minokawa-roost");
     this.hud.setKnownLocations([...this.knownLocations]);
     this.hud.showBoss({ visible: false, health: 0, maxHealth: this.boss.maxHealth, poise: 0, maxPoise: this.boss.maxPoise, phase: "FALLEN" });
@@ -724,12 +933,13 @@ export class LanternValeGame {
         phase: this.boss.bossPhase,
       });
     }
-    if (this.lockedTargetId && this.lockedTargetId !== BOSS_TARGET_ID) {
-      const enemy = this.enemies?.findById(this.lockedTargetId);
-      this.hud.showEnemy(enemy?.canBeLockedOn ? { name: enemy.name, health: enemy.health, maxHealth: enemy.maxHealth } : null);
-    } else {
-      this.hud.showEnemy(null);
+    let enemyForHud = this.lockedTargetId && this.lockedTargetId !== BOSS_TARGET_ID
+      ? this.enemies?.findById(this.lockedTargetId)
+      : undefined;
+    if (!enemyForHud && this.combatAttentionTimer > 0 && this.player) {
+      enemyForHud = this.enemies?.nearestTarget(this.player.feetPosition, this.player.forward, 22) ?? undefined;
     }
+    this.hud.showEnemy(enemyForHud?.canBeLockedOn ? { name: enemyForHud.name, health: enemyForHud.health, maxHealth: enemyForHud.maxHealth } : null);
   }
 
   private persistProgress(): void {
@@ -742,6 +952,9 @@ export class LanternValeGame {
       bossDefeated: this.bossDefeated,
       checkpointId: this.currentCheckpointId,
       shortcutOpened: this.foundDiscoveries.has("pale-causeway"),
+      discoveredCreatures: [...this.discoveredCreatures],
+      knownCreatureWeaknesses: [...this.knownCreatureWeaknesses],
+      lanternRevealedCreatures: [...this.lanternRevealedCreatures],
     });
   }
 
