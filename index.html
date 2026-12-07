@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#111613" />
+    <meta name="description" content="Lantern Vale — a dark-fantasy action RPG about what the light remembers." />
+    <title>Lantern Vale — The Vale Remembers</title>
+  </head>
+  <body>
+    <main id="game-root" aria-label="Lantern Vale game">
+      <canvas id="game-canvas" aria-label="3D game world"></canvas>
+
+      <div class="vignette" aria-hidden="true"></div>
+      <div class="film-grain" aria-hidden="true"></div>
+
+      <section id="boot-screen" class="screen screen--intro" aria-labelledby="game-title">
+        <div class="intro-backdrop"></div>
+        <div class="intro-content">
+          <div class="eyebrow"><span class="eyebrow-mark"></span> A DARK-FANTASY ACTION RPG</div>
+          <h1 id="game-title">LANTERN<br /><em>VALE</em></h1>
+          <p class="intro-kicker">THE VALE REMEMBERS</p>
+          <p class="intro-copy">When the last bell drowned, the dark learned your name.<br />Carry the lantern. Find what the silence buried.</p>
+          <button id="start-button" class="primary-button" type="button" disabled>
+            <span class="button-glyph" aria-hidden="true">✦</span>
+            <span id="start-label">Preparing the vale…</span>
+            <span class="button-arrow" aria-hidden="true">→</span>
+          </button>
+          <div class="loading-line"><span id="loading-bar"></span></div>
+          <p id="loading-caption" class="loading-caption">Gathering the mist</p>
+          <div class="intro-meta"><span>REGION 01</span><span class="meta-divider"></span><span>THE LANTERN VALE</span></div>
+        </div>
+        <aside class="intro-note">
+          <span class="note-flourish">✧</span>
+          <p>“Light does not save you.<br />It only makes the truth easier to see.”</p>
+          <span class="note-attribution">— THE VIGIL OF CINDERS</span>
+        </aside>
+      </section>
+
+      <div id="hud" class="hud" aria-live="polite">
+        <header class="hud-top">
+          <div class="region-label">
+            <span class="region-sigil">✦</span>
+            <div><span class="hud-overline">REGION 01</span><strong id="location-title">ASHEN GATE</strong></div>
+          </div>
+          <div id="compass" class="compass" aria-label="Compass">
+            <span class="compass-tick compass-tick--north">N</span>
+            <span class="compass-line"></span>
+            <span id="compass-marker" class="compass-marker">◆</span>
+            <span class="compass-tick compass-tick--south">S</span>
+          </div>
+          <button id="map-button" class="quiet-button" type="button" aria-label="Open field notes" title="Field notes (M)">
+            <span class="map-icon" aria-hidden="true">⌖</span><span>FIELD NOTES</span><kbd>M</kbd>
+          </button>
+        </header>
+
+        <div class="objective-card">
+          <span class="objective-glyph">◈</span>
+          <div><span class="hud-overline">CURRENT THREAD</span><p id="objective-text">Follow the old road to Wicker Crossing.</p></div>
+        </div>
+
+        <div class="status-stack">
+          <div class="status-row status-row--health"><span class="status-icon">♥</span><div class="status-track"><div id="health-fill" class="status-fill"></div></div><span id="health-label" class="status-value">120 / 120</span></div>
+          <div class="status-row status-row--stamina"><span class="status-icon">⌁</span><div class="status-track"><div id="stamina-fill" class="status-fill"></div></div><span id="stamina-label" class="status-value">100 / 100</span></div>
+          <div class="status-row status-row--lantern"><span class="status-icon">✧</span><div class="status-track"><div id="lantern-fill" class="status-fill"></div></div><span id="lantern-label" class="status-value">68 / 100</span></div>
+          <div class="resource-row"><span class="resource-icon">◉</span><span>ESSENCE</span><strong id="essence-label">0</strong><span class="resource-divider"></span><span>SHARDS</span><strong id="shard-label">0</strong></div>
+        </div>
+
+        <div id="lantern-status" class="lantern-status"><span class="lantern-orb"></span><div><span class="hud-overline">WAYFARER'S LANTERN</span><strong id="lantern-mode">DORMANT</strong></div><span id="lantern-charge" class="lantern-charge">Q — PULSE</span></div>
+
+        <section id="boss-hud" class="boss-hud" aria-label="Boss health" hidden>
+          <div class="boss-heading"><span class="boss-mark">✦</span><span id="boss-name">MINOKAWA, THE DROWNED SUN</span><span class="boss-phase" id="boss-phase">WINGED OMEN</span></div>
+          <div class="boss-track"><div id="boss-health-fill" class="boss-health-fill"></div><div id="boss-poise-fill" class="boss-poise-fill"></div></div>
+        </section>
+
+        <div id="enemy-lock" class="enemy-lock" hidden>
+          <span class="lock-diamond">◇</span><div class="enemy-lock-track"><div id="enemy-health-fill"></div></div><strong id="enemy-lock-name">VALE WOLF</strong>
+        </div>
+
+        <div class="quickbar" aria-label="Quick items">
+          <button id="quick-heal" class="quick-slot" type="button" title="Drink a Gloam Draught (R)">
+            <span class="slot-key">R</span><span class="slot-icon slot-icon--flask">◍</span><span class="slot-count" id="flask-count">3</span>
+          </button>
+          <div class="quick-label"><span>GLOAM DRAUGHT</span><small>RESTORES VIGOR</small></div>
+        </div>
+
+        <div id="interaction-prompt" class="interaction-prompt" hidden><kbd>E</kbd><span id="interaction-text">REST AT THE LANTERN</span></div>
+        <div id="toast" class="toast" role="status" aria-live="polite"></div>
+        <div id="combat-feedback" class="combat-feedback" aria-hidden="true"></div>
+        <div id="crosshair" class="crosshair" aria-hidden="true"><span></span></div>
+
+        <footer class="hud-bottom">
+          <div class="controls-hint"><kbd>W A S D</kbd><span>MOVE</span><kbd>MOUSE</kbd><span>LOOK</span><kbd>SHIFT</kbd><span>RUN</span><kbd>SPACE</kbd><span>ROLL</span><kbd>C</kbd><span>JUMP</span><kbd>L</kbd><span>LANTERN</span><kbd>Q</kbd><span>PULSE</span></div>
+          <div class="combat-hint"><kbd>LMB</kbd><span>STRIKE</span><kbd>H</kbd><span>HEAVY</span><kbd>RMB</kbd><span>GUARD</span><kbd>F</kbd><span>PARRY</span><kbd>TAB</kbd><span>LOCK</span></div>
+        </footer>
+      </div>
+
+      <section id="pause-screen" class="screen screen--pause" hidden>
+        <div class="menu-panel">
+          <span class="hud-overline">THE QUIET BETWEEN</span>
+          <h2>Take a breath.</h2>
+          <p>The vale is still here when you return.</p>
+          <button id="resume-button" class="primary-button" type="button"><span class="button-glyph">✦</span><span>RETURN TO THE VALE</span><span class="button-arrow">→</span></button>
+          <button id="notes-from-pause" class="secondary-button" type="button">OPEN FIELD NOTES <kbd>M</kbd></button>
+          <div class="pause-controls"><span>ESC</span><span>RESUME</span><span class="pause-dash">—</span><span>M</span><span>FIELD NOTES</span></div>
+        </div>
+      </section>
+
+      <section id="inventory-screen" class="screen screen--panel" hidden aria-labelledby="inventory-title">
+        <div class="menu-panel menu-panel--wide">
+          <div class="panel-heading"><div><span class="hud-overline">WAYFARER'S LEDGER</span><h2 id="inventory-title">Field notes</h2></div><button class="close-button" data-close-panel aria-label="Close field notes">×</button></div>
+          <div class="ledger-grid">
+            <div class="ledger-main">
+              <div class="ledger-section"><span class="section-kicker">THE THREAD AHEAD</span><p id="ledger-objective" class="ledger-quote">Follow the old road to Wicker Crossing.</p></div>
+              <div class="ledger-section"><span class="section-kicker">THE SEVEN PLACES</span><div id="location-list" class="location-list"></div></div>
+              <div class="ledger-section"><span class="section-kicker">LANTERN DISCOVERIES</span><div id="discovery-list" class="discovery-list"></div></div>
+            </div>
+            <aside class="ledger-sidebar">
+              <div class="ledger-section"><span class="section-kicker">WAYFARER</span><div class="stat-line"><span>LEVEL</span><strong id="stat-level">01</strong></div><div class="stat-line"><span>VIGOR</span><strong id="stat-vigor">12</strong><button class="upgrade-button" data-upgrade="vigor" type="button">+</button></div><div class="stat-line"><span>ENDURANCE</span><strong id="stat-endurance">10</strong><button class="upgrade-button" data-upgrade="endurance" type="button">+</button></div><div class="stat-line"><span>ATTUNEMENT</span><strong id="stat-attunement">08</strong><button class="upgrade-button" data-upgrade="attunement" type="button">+</button></div><p class="upgrade-note">Spend essence at a lit shrine.</p></div>
+              <div class="ledger-section"><span class="section-kicker">EQUIPPED</span><div class="equipment-card"><span class="equipment-glyph">╱</span><div><strong>Gloam Oathblade</strong><small>WORN STEEL · +2 POISE</small></div></div><div class="equipment-card"><span class="equipment-glyph equipment-glyph--shield">⬟</span><div><strong>Wayfarer's Buckler</strong><small>OAK &amp; IRON · 67 GUARD</small></div></div></div>
+              <div class="ledger-section inventory-items"><span class="section-kicker">CARRIED</span><div class="item-line"><span>Gloam Draught</span><strong id="inventory-flasks">3</strong></div><div class="item-line"><span>Mothglass Shard</span><strong id="inventory-shards">0</strong></div><div class="item-line"><span>Ember Thread</span><strong id="inventory-thread">0</strong></div></div>
+            </aside>
+          </div>
+          <div class="panel-footer"><span>PROGRESS IS HELD IN THE LANTERN'S GLASS</span><kbd>M / ESC</kbd></div>
+        </div>
+      </section>
+
+      <section id="ending-screen" class="screen screen--ending" hidden>
+        <div class="ending-content"><span class="ending-sigil">✦</span><span class="hud-overline">REGION 01 · THREAD COMPLETE</span><h2>The wing folds.<br /><em>The valley listens.</em></h2><p>Minokawa's last shadow passes over the belfry. In its wake, a path of pale light bends toward the distant ridgeline.</p><div class="ending-reward"><span>✧</span><div><small>REWARD RECEIVED</small><strong>Feather of the Drowned Sun</strong></div><span>+ 240 ESSENCE</span></div><button id="ending-return" class="primary-button" type="button"><span class="button-glyph">✦</span><span>RETURN TO THE ROOST</span><span class="button-arrow">→</span></button></div>
+      </section>
+
+      <div id="notice-ribbon" class="notice-ribbon" hidden></div>
+      <div id="fatal-error" class="fatal-error" hidden role="alert"><strong>The lantern has gone dark.</strong><p id="fatal-message">The 3D scene could not be initialized.</p><button id="retry-button" type="button">RETRY</button></div>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
