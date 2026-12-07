@@ -7,10 +7,12 @@ import { unlockSkill } from "../src/game/progression/LanternSkillPaths";
 import { PlayerStats } from "../src/game/progression/PlayerStats";
 
 const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
 
-test("HUD menu, Lantern Skill Path, saved settings, and item details are wired", () => {
+test("HUD navigation, loading-only cursors, New Journey activation, skills, settings, and items are wired", () => {
   const browser = new Window({ url: "http://lantern-vale.test" });
   browser.document.write(html);
+  browser.document.head.insertAdjacentHTML("beforeend", `<style>${css}</style>`);
   const original = {
     window: globalThis.window,
     document: globalThis.document,
@@ -30,6 +32,7 @@ test("HUD menu, Lantern Skill Path, saved settings, and item details are wired",
     localStorage: browser.localStorage,
   });
   const select = <T>(selector: string): T | null => browser.document.querySelector(selector) as unknown as T | null;
+  const cursor = (element: HTMLElement): string => browser.getComputedStyle(element as never).cursor;
   let hud: HUD | null = null;
   try {
     const root = select<HTMLElement>("#game-root");
@@ -37,26 +40,81 @@ test("HUD menu, Lantern Skill Path, saved settings, and item details are wired",
     hud = new HUD(root);
     hud.setReady(false);
     assert.equal(select<HTMLButtonElement>("#load-journey-button")?.disabled, true);
-    assert.equal(select<HTMLButtonElement>("#new-journey-button")?.disabled, false);
+    const newJourneyButton = select<HTMLButtonElement>("#new-journey-button");
+    assert.ok(newJourneyButton);
+    assert.equal(newJourneyButton.disabled, false);
+    assert.equal(select<HTMLElement>("#loading-block")?.hidden, true);
+    assert.equal(root.classList.contains("is-loading"), false);
+    for (const id of ["start-button", "new-journey-button", "title-settings-button", "quit-button"]) {
+      const button = select<HTMLButtonElement>(`#${id}`);
+      assert.ok(button);
+      assert.equal(cursor(button), "pointer", `${id} is interactive when ready`);
+    }
+    assert.equal(cursor(select<HTMLButtonElement>("#load-journey-button")!), "default");
     let newJourneyRequests = 0;
-    hud.onNewJourney = () => { newJourneyRequests += 1; };
+    hud.onNewJourney = () => {
+      newJourneyRequests += 1;
+      hud?.setLoadingActive(true);
+    };
+    for (const eventName of ["mouseenter", "mouseover", "pointerenter", "pointerover"]) {
+      newJourneyButton.dispatchEvent(new browser.Event(eventName, { bubbles: true }) as never);
+    }
+    assert.equal(newJourneyRequests, 0);
+    assert.equal(root.classList.contains("is-loading"), false);
+    assert.equal(select<HTMLElement>("#loading-block")?.hidden, true);
+    assert.equal(cursor(newJourneyButton), "pointer");
+
     hud.navigateMainMenu(false, true, false);
     assert.equal(browser.document.activeElement?.id, "start-button");
     hud.navigateMainMenu(false, true, false);
     assert.equal(browser.document.activeElement?.id, "new-journey-button");
     hud.navigateMainMenu(false, false, true);
     assert.equal(newJourneyRequests, 1);
+    assert.equal(root.classList.contains("is-loading"), true);
+    assert.equal(select<HTMLElement>("#loading-block")?.hidden, false);
+    assert.equal(cursor(newJourneyButton), "wait");
     assert.equal(select<HTMLElement>("#confirm-dialog")?.hidden, true);
 
     hud.setReady(true);
-    assert.equal(select<HTMLButtonElement>("#load-journey-button")?.disabled, false);
-    select<HTMLButtonElement>("#new-journey-button")?.click();
+    assert.equal(root.classList.contains("is-loading"), false);
+    assert.equal(select<HTMLElement>("#loading-block")?.hidden, true);
+    const loadJourneyButton = select<HTMLButtonElement>("#load-journey-button");
+    assert.ok(loadJourneyButton);
+    assert.equal(loadJourneyButton.disabled, false);
+    assert.equal(cursor(loadJourneyButton), "pointer");
+
+    let startRequests = 0;
+    hud.onStart = () => { startRequests += 1; hud?.setLoadingActive(true); };
+    select<HTMLButtonElement>("#start-button")?.click();
+    assert.equal(startRequests, 1);
+    assert.equal(root.classList.contains("is-loading"), true);
+    hud.setReady(true);
+    loadJourneyButton.click();
+    assert.equal(startRequests, 2);
+    assert.equal(root.classList.contains("is-loading"), true);
+    hud.setReady(true);
+
+    let quitRequests = 0;
+    hud.onQuit = () => { quitRequests += 1; };
+    select<HTMLButtonElement>("#quit-button")?.click();
+    assert.equal(quitRequests, 1);
+    assert.equal(root.classList.contains("is-loading"), false);
+    select<HTMLButtonElement>("#title-settings-button")?.click();
+    assert.equal(select<HTMLElement>("#inventory-screen")?.hidden, false);
+    select<HTMLButtonElement>("#menu-close")?.click();
+    assert.equal(select<HTMLElement>("#inventory-screen")?.hidden, true);
+
+    newJourneyButton.click();
     assert.equal(select<HTMLElement>("#confirm-dialog")?.hidden, false);
+    assert.equal(newJourneyRequests, 1);
+    assert.equal(root.classList.contains("is-loading"), false);
     hud.navigateMainMenu(false, true, false);
     assert.equal(browser.document.activeElement?.id, "confirm-accept");
     hud.navigateMainMenu(false, false, true);
     assert.equal(newJourneyRequests, 2);
+    assert.equal(root.classList.contains("is-loading"), true);
     assert.equal(select<HTMLElement>("#confirm-dialog")?.hidden, true);
+    hud.setReady(true);
 
     hud.navigateMainMenu(false, true, false);
     assert.equal(browser.document.activeElement?.id, "start-button");
@@ -115,6 +173,13 @@ test("HUD menu, Lantern Skill Path, saved settings, and item details are wired",
     assert.equal(root.classList.contains("is-high-contrast"), true);
     select<HTMLButtonElement>("#menu-close")?.click();
     assert.equal(select<HTMLElement>("#inventory-screen")?.hidden, true);
+
+    hud.setLoadingActive(true);
+    hud.showFatal("Initialization failed");
+    assert.equal(root.classList.contains("is-loading"), false);
+    assert.equal(select<HTMLElement>("#loading-block")?.hidden, true);
+    assert.equal(newJourneyButton.disabled, true);
+    assert.equal(cursor(newJourneyButton), "default");
   } finally {
     hud?.dispose();
     browser.happyDOM.abort();
