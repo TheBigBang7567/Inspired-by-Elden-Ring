@@ -7,9 +7,11 @@ import "@fontsource/inter/latin-700.css";
 import "./styles.css";
 import { LanternValeGame } from "./game/Game";
 import { HUD } from "./game/ui/HUD";
+import { getDesktopBridge } from "./game/platform/DesktopBridge";
 
 const gameRoot = document.getElementById("game-root") ?? document.body;
 const hud = new HUD(gameRoot);
+if (getDesktopBridge()) hud.onQuit = () => getDesktopBridge()?.quit();
 const canvas = gameRoot.querySelector<HTMLCanvasElement>("#game-canvas");
 
 if (!canvas) {

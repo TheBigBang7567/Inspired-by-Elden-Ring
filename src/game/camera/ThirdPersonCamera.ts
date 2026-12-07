@@ -17,7 +17,8 @@ export class ThirdPersonCamera {
   private readonly minDistance = 3.4;
   private readonly maxDistance = 10.8;
   private readonly onWheelBound = (event: WheelEvent): void => this.onWheel(event);
-  private sensitivity = 0.0024;
+  private mouseSensitivity = 1;
+  private cameraSensitivity = 1;
   private smoothing = 8.5;
 
   constructor(
@@ -38,7 +39,14 @@ export class ThirdPersonCamera {
     canvas.addEventListener("wheel", this.onWheelBound, { passive: false });
   }
 
-  update(playerPosition: Vector3, mouseDeltaX: number, mouseDeltaY: number, deltaSeconds: number): void {
+  update(
+    playerPosition: Vector3,
+    mouseDeltaX: number,
+    mouseDeltaY: number,
+    cameraDeltaX: number,
+    cameraDeltaY: number,
+    deltaSeconds: number,
+  ): void {
     const dt = Math.max(0, Math.min(0.05, deltaSeconds));
     if (this.lockedTarget) {
       const toTarget = this.lockedTarget.position.subtract(playerPosition);
@@ -51,8 +59,12 @@ export class ThirdPersonCamera {
     }
 
     if (!this.lockedTarget) {
-      this.yaw -= mouseDeltaX * this.sensitivity;
-      this.pitch = Math.max(-0.08, Math.min(0.72, this.pitch - mouseDeltaY * this.sensitivity * 0.78));
+      const pointerSensitivity = 0.0024 * this.mouseSensitivity * this.cameraSensitivity;
+      const cameraSensitivity = 0.0024 * this.cameraSensitivity;
+      this.yaw -= mouseDeltaX * pointerSensitivity + cameraDeltaX * cameraSensitivity;
+      this.pitch = Math.max(-0.08, Math.min(0.72,
+        this.pitch - mouseDeltaY * pointerSensitivity * 0.78 - cameraDeltaY * cameraSensitivity * 0.78,
+      ));
     }
 
     const aimPoint = playerPosition.add(new Vector3(0, 1.18, 0));
@@ -86,8 +98,13 @@ export class ThirdPersonCamera {
     this.camera.setTarget(targetPoint);
   }
 
+  setSensitivities(mouse: number, camera: number): void {
+    this.mouseSensitivity = Math.max(0.25, Math.min(3, mouse));
+    this.cameraSensitivity = Math.max(0.35, Math.min(2.4, camera));
+  }
+
   setSensitivity(multiplier: number): void {
-    this.sensitivity = 0.0024 * Math.max(0.35, Math.min(2.4, multiplier));
+    this.setSensitivities(multiplier, 1);
   }
 
   setLockedTarget(target: CameraTarget | null): void {

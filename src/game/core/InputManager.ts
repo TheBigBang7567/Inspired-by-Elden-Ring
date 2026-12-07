@@ -21,7 +21,7 @@ export const DEFAULT_INPUT_BINDINGS: Readonly<InputBindings> = {
   interact: "KeyE",
   lanternToggle: "KeyL",
   lanternPulse: "KeyQ",
-  lockOn: "Tab",
+  lockOn: "KeyT",
   targetPrevious: "KeyZ",
   targetNext: "KeyX",
   quickHeal: "KeyR",
@@ -38,6 +38,8 @@ export interface InputFrame {
   readonly heavyHeld: boolean;
   readonly mouseDeltaX: number;
   readonly mouseDeltaY: number;
+  readonly cameraDeltaX: number;
+  readonly cameraDeltaY: number;
   readonly jumpPressed: boolean;
   readonly dodgePressed: boolean;
   readonly lightPressed: boolean;
@@ -63,6 +65,7 @@ export class InputManager {
   private readonly edges = new Set<InputAction>();
   private bindings: InputBindings = loadBindings();
   private enabled = false;
+  private uiMode = true;
   private rightMouseDown = false;
   private leftMouseDown = false;
   private dragging = false;
@@ -94,12 +97,24 @@ export class InputManager {
     if (!enabled) this.clearHeldInputs();
   }
 
+  setUiMode(active: boolean): void {
+    if (this.uiMode === active) return;
+    this.uiMode = active;
+    this.clearHeldInputs(false);
+  }
+
+  suppressPrimaryClick(): void {
+    this.edges.delete("light");
+    this.leftMouseDown = false;
+    if (!this.rightMouseDown) this.dragging = false;
+  }
+
   getBindings(): Readonly<InputBindings> {
     return { ...this.bindings };
   }
 
   setBinding(action: InputAction, code: string): boolean {
-    if (!code || code.startsWith("Mouse") || code === "Unidentified") return false;
+    if (!code || code.startsWith("Mouse") || code === "Unidentified" || code === "Tab") return false;
     const duplicate = (Object.keys(this.bindings) as InputAction[]).some((key) => key !== action && this.bindings[key] === code);
     if (duplicate) return false;
     this.bindings = { ...this.bindings, [action]: code };
@@ -122,24 +137,36 @@ export class InputManager {
 
   readFrame(): InputFrame {
     const pad = this.readGamepad();
-    const pressed = (action: InputAction, button?: number): boolean => this.edges.has(action) || (button !== undefined && pad.justPressed.has(button));
-    const moveX = clamp(Number(this.keys.has(this.bindings.moveRight)) - Number(this.keys.has(this.bindings.moveLeft)) + pad.axisX);
-    const moveZ = clamp(Number(this.keys.has(this.bindings.moveForward)) - Number(this.keys.has(this.bindings.moveBack)) - pad.axisY);
-    const heavyHeld = this.keys.has(this.bindings.heavy) || pad.held.has(7);
+    const keyboardActive = this.enabled && !this.uiMode;
+    const padUiActive = this.enabled;
+    const padGameplayActive = this.enabled && !this.uiMode;
+    const pressed = (action: InputAction, button?: number): boolean =>
+      (keyboardActive && this.edges.has(action)) || (padUiActive && button !== undefined && pad.justPressed.has(button));
+    const moveX = clamp(
+      (keyboardActive ? Number(this.keys.has(this.bindings.moveRight)) - Number(this.keys.has(this.bindings.moveLeft)) : 0)
+      + (padGameplayActive ? pad.axisX : 0),
+    );
+    const moveZ = clamp(
+      (keyboardActive ? Number(this.keys.has(this.bindings.moveForward)) - Number(this.keys.has(this.bindings.moveBack)) : 0)
+      - (padGameplayActive ? pad.axisY : 0),
+    );
+    const heavyHeld = (keyboardActive && this.keys.has(this.bindings.heavy)) || (padGameplayActive && pad.held.has(7));
     const heavyReleased = this.heavyWasHeld && !heavyHeld;
     this.heavyWasHeld = heavyHeld;
 
     const frame: InputFrame = {
       moveX,
       moveZ,
-      sprint: this.keys.has(this.bindings.sprint) || pad.held.has(10),
-      guard: this.rightMouseDown || this.keys.has(this.bindings.guard) || pad.held.has(4),
+      sprint: (keyboardActive && this.keys.has(this.bindings.sprint)) || (padGameplayActive && pad.held.has(10)),
+      guard: (keyboardActive && (this.rightMouseDown || this.keys.has(this.bindings.guard))) || (padGameplayActive && pad.held.has(4)),
       heavyHeld,
-      mouseDeltaX: this.mouseDeltaX + pad.lookX,
-      mouseDeltaY: this.mouseDeltaY + pad.lookY,
+      mouseDeltaX: keyboardActive ? this.mouseDeltaX : 0,
+      mouseDeltaY: keyboardActive ? this.mouseDeltaY : 0,
+      cameraDeltaX: padGameplayActive ? pad.lookX : 0,
+      cameraDeltaY: padGameplayActive ? pad.lookY : 0,
       jumpPressed: pressed("jump", 0),
       dodgePressed: pressed("dodge", 1),
-      lightPressed: this.leftMouseDown && !this.edges.has("light") ? false : pressed("light", 5),
+      lightPressed: keyboardActive && this.leftMouseDown && !this.edges.has("light") ? false : pressed("light", 5),
       heavyReleased,
       parryPressed: pressed("parry", 6),
       interactPressed: pressed("interact", 2),
@@ -175,13 +202,14 @@ export class InputManager {
   }
 
   private onKeyDown(event: KeyboardEvent): void {
-    if (!this.enabled) return;
-    if (["Space", "Tab", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.code)) event.preventDefault();
+    if (!this.enabled || this.uiMode || isUiControlTarget(event.target, this.canvas)) return;
     const isFreshPress = !this.keys.has(event.code);
     this.keys.add(event.code);
     if (!isFreshPress) return;
     for (const action of Object.keys(this.bindings) as InputAction[]) {
-      if (this.bindings[action] === event.code && action !== "moveForward" && action !== "moveBack" && action !== "moveLeft" && action !== "moveRight" && action !== "sprint" && action !== "heavy" && action !== "guard") {
+      if (this.bindings[action] !== event.code) continue;
+      if (event.code !== "Tab") event.preventDefault();
+      if (action !== "moveForward" && action !== "moveBack" && action !== "moveLeft" && action !== "moveRight" && action !== "sprint" && action !== "heavy" && action !== "guard") {
         this.edges.add(action);
       }
     }
@@ -192,7 +220,7 @@ export class InputManager {
   }
 
   private onPointerDown(event: PointerEvent): void {
-    if (!this.enabled) return;
+    if (!this.enabled || this.uiMode) return;
     if (event.button === 0) {
       this.leftMouseDown = true;
       this.edges.add("light");
@@ -211,21 +239,21 @@ export class InputManager {
   }
 
   private onMouseMove(event: MouseEvent): void {
-    if (!this.enabled) return;
+    if (!this.enabled || this.uiMode) return;
     const pointerLocked = document.pointerLockElement === this.canvas;
     if (!pointerLocked && !this.dragging) return;
     this.mouseDeltaX += pointerLocked ? event.movementX : event.movementX * 0.85;
     this.mouseDeltaY += pointerLocked ? event.movementY : event.movementY * 0.85;
   }
 
-  private clearHeldInputs(): void {
+  private clearHeldInputs(clearGamepadState = true): void {
     this.keys.clear();
     this.edges.clear();
     this.rightMouseDown = false;
     this.leftMouseDown = false;
     this.dragging = false;
     this.heavyWasHeld = false;
-    this.gamepadButtons.clear();
+    if (clearGamepadState) this.gamepadButtons.clear();
     this.clearMouseDeltas();
   }
 
@@ -263,13 +291,18 @@ function loadBindings(): InputBindings {
     const candidate = { ...DEFAULT_INPUT_BINDINGS, ...(parsed as Partial<InputBindings>) };
     const unique = new Set<string>();
     for (const key of Object.keys(DEFAULT_INPUT_BINDINGS) as InputAction[]) {
-      if (typeof candidate[key] !== "string" || unique.has(candidate[key])) return { ...DEFAULT_INPUT_BINDINGS };
+      if (typeof candidate[key] !== "string" || candidate[key] === "Tab" || unique.has(candidate[key])) return { ...DEFAULT_INPUT_BINDINGS };
       unique.add(candidate[key]);
     }
     return candidate;
   } catch {
     return { ...DEFAULT_INPUT_BINDINGS };
   }
+}
+
+function isUiControlTarget(target: EventTarget | null, canvas: HTMLCanvasElement): boolean {
+  if (!(target instanceof HTMLElement) || target === canvas) return false;
+  return Boolean(target.closest("button, input, select, textarea, a[href], [contenteditable='true'], [role='button']"));
 }
 
 function clamp(value: number): number {

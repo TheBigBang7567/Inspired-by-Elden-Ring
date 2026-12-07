@@ -86,3 +86,31 @@ test("save manager round-trips a versioned progress snapshot and clears it", () 
   saves.clear();
   assert.equal(saves.load(), null);
 });
+
+test("equipment state persists and gates weapon attacks and quick-item use", () => {
+  const stats = new PlayerStats();
+  const equippedAttackPower = stats.attackPower;
+  stats.health = Math.max(1, stats.health - 40);
+  assert.equal(stats.useFlask(), true);
+
+  stats.setEquipment("mainHand", false);
+  stats.setEquipment("offHand", false);
+  stats.setEquipment("quickItem", false);
+  assert.equal(stats.attackPower, 0);
+  assert.equal(stats.useFlask(), false);
+
+  const restored = new PlayerStats();
+  restored.load(stats.toJSON());
+  assert.equal(restored.mainHandEquipped, false);
+  assert.equal(restored.offHandEquipped, false);
+  assert.equal(restored.quickItemEquipped, false);
+  assert.equal(restored.attackPower, 0);
+  assert.equal(restored.useFlask(), false);
+
+  const legacySave = new PlayerStats();
+  legacySave.load({ health: 30, flasks: 2 });
+  assert.equal(legacySave.mainHandEquipped, true);
+  assert.equal(legacySave.offHandEquipped, true);
+  assert.equal(legacySave.quickItemEquipped, true);
+  assert.equal(legacySave.attackPower, equippedAttackPower, "legacy saves retain the default equipped weapon");
+});

@@ -2,6 +2,7 @@ import { consumeResource, regenerateResource } from "../systems/CombatMath";
 import { LANTERN_SKILLS } from "./LanternSkillPaths";
 
 export type AttributeName = "vigor" | "endurance" | "attunement";
+export type EquipmentSlot = "mainHand" | "offHand" | "quickItem";
 
 export interface PlayerStatsSnapshot {
   level: number;
@@ -19,6 +20,9 @@ export interface PlayerStatsSnapshot {
   lanternSkillPoints: number;
   unlockedSkills: string[];
   equippedAbilityId: string | null;
+  mainHandEquipped: boolean;
+  offHandEquipped: boolean;
+  quickItemEquipped: boolean;
 }
 
 export class PlayerStats {
@@ -37,6 +41,9 @@ export class PlayerStats {
   lanternSkillPoints = 0;
   unlockedSkills: string[] = [];
   equippedAbilityId: string | null = null;
+  mainHandEquipped = true;
+  offHandEquipped = true;
+  quickItemEquipped = true;
   private protectiveWardSeconds = 0;
 
   get maxHealth(): number {
@@ -52,6 +59,7 @@ export class PlayerStats {
   }
 
   get attackPower(): number {
+    if (!this.mainHandEquipped) return 0;
     const base = 17 + Math.floor(this.strength * 0.42) + this.emberThreads * 2;
     return Math.round(base * (this.hasSkill("ember-edge") ? 1.12 : 1));
   }
@@ -125,6 +133,14 @@ export class PlayerStats {
     return true;
   }
 
+  setEquipment(slot: EquipmentSlot, equipped: boolean): boolean {
+    if (slot === "mainHand") this.mainHandEquipped = equipped;
+    else if (slot === "offHand") this.offHandEquipped = equipped;
+    else if (slot === "quickItem") this.quickItemEquipped = equipped;
+    else return false;
+    return true;
+  }
+
   activateProtectiveWard(durationSeconds: number): void {
     this.protectiveWardSeconds = Math.max(this.protectiveWardSeconds, Math.max(0, durationSeconds));
   }
@@ -184,7 +200,7 @@ export class PlayerStats {
   }
 
   useFlask(): boolean {
-    if (this.flasks <= 0 || this.health >= this.maxHealth) return false;
+    if (!this.quickItemEquipped || this.flasks <= 0 || this.health >= this.maxHealth) return false;
     this.flasks -= 1;
     this.restoreHealth((56 + this.vigor) * this.flaskHealingMultiplier);
     return true;
@@ -215,6 +231,9 @@ export class PlayerStats {
       lanternSkillPoints: this.lanternSkillPoints,
       unlockedSkills: [...this.unlockedSkills],
       equippedAbilityId: this.equippedAbilityId,
+      mainHandEquipped: this.mainHandEquipped,
+      offHandEquipped: this.offHandEquipped,
+      quickItemEquipped: this.quickItemEquipped,
     };
   }
 
@@ -243,6 +262,9 @@ export class PlayerStats {
     this.equippedAbilityId = typeof value.equippedAbilityId === "string" && this.unlockedSkills.includes(value.equippedAbilityId)
       ? value.equippedAbilityId
       : null;
+    this.mainHandEquipped = value.mainHandEquipped !== false;
+    this.offHandEquipped = value.offHandEquipped !== false;
+    this.quickItemEquipped = value.quickItemEquipped !== false;
   }
 }
 
