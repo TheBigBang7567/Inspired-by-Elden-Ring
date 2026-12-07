@@ -35,8 +35,29 @@ test("HUD menu, Lantern Skill Path, saved settings, and item details are wired",
     const root = select<HTMLElement>("#game-root");
     assert.ok(root);
     hud = new HUD(root);
+    hud.setReady(false);
+    assert.equal(select<HTMLButtonElement>("#load-journey-button")?.disabled, true);
+    assert.equal(select<HTMLButtonElement>("#new-journey-button")?.disabled, false);
+    let newJourneyRequests = 0;
+    hud.onNewJourney = () => { newJourneyRequests += 1; };
+    hud.navigateMainMenu(false, true, false);
+    assert.equal(browser.document.activeElement?.id, "start-button");
+    hud.navigateMainMenu(false, true, false);
+    assert.equal(browser.document.activeElement?.id, "new-journey-button");
+    hud.navigateMainMenu(false, false, true);
+    assert.equal(newJourneyRequests, 1);
+    assert.equal(select<HTMLElement>("#confirm-dialog")?.hidden, true);
+
     hud.setReady(true);
     assert.equal(select<HTMLButtonElement>("#load-journey-button")?.disabled, false);
+    select<HTMLButtonElement>("#new-journey-button")?.click();
+    assert.equal(select<HTMLElement>("#confirm-dialog")?.hidden, false);
+    hud.navigateMainMenu(false, true, false);
+    assert.equal(browser.document.activeElement?.id, "confirm-accept");
+    hud.navigateMainMenu(false, false, true);
+    assert.equal(newJourneyRequests, 2);
+    assert.equal(select<HTMLElement>("#confirm-dialog")?.hidden, true);
+
     hud.navigateMainMenu(false, true, false);
     assert.equal(browser.document.activeElement?.id, "start-button");
     hud.navigateMainMenu(false, true, false);

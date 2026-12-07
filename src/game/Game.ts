@@ -28,6 +28,7 @@ import { WorldBuilder, type CheckpointSite, type WorldBuildResult } from "./worl
 
 const START_LOCATION_ID = "ashen-gate";
 const BOSS_TARGET_ID = "minokawa";
+const AUTO_START_NEW_JOURNEY_KEY = "lantern-vale.auto-start-new-journey.v1";
 const BESTIARY_IDS = new Set(BESTIARY.map((entry) => entry.id));
 const WARM_ASSETS: readonly AssetKey[] = [
   "player", "wolf", "sword", "shield",
@@ -68,6 +69,7 @@ export class LanternValeGame {
   private notesOpen = false;
   private endingModal = false;
   private bossDefeated = false;
+  private loadedFromSave = false;
   private disposed = false;
   private startedRenderLoop = false;
   private elapsed = 0;
@@ -142,6 +144,7 @@ export class LanternValeGame {
     try {
       await game.initialize();
       game.startRenderLoop();
+      if (consumeAutoStartNewJourney()) game.start();
       return game;
     } catch (error) {
       game.dispose();
@@ -190,6 +193,7 @@ export class LanternValeGame {
     this.hud.setLoading(63, "Tracing the roads through the mist");
 
     const saved = this.saveManager.load();
+    this.loadedFromSave = saved !== null;
     if (saved) this.stats.load(saved.stats);
     this.currentCheckpointId = saved?.checkpointId ?? START_LOCATION_ID;
     if (!this.world.checkpoints.some((checkpoint) => checkpoint.id === this.currentCheckpointId)) {
@@ -409,6 +413,15 @@ export class LanternValeGame {
 
   private beginNewJourney(): void {
     this.saveManager.clear();
+    if (!this.loadedFromSave) {
+      this.start();
+      return;
+    }
+    try {
+      sessionStorage.setItem(AUTO_START_NEW_JOURNEY_KEY, "1");
+    } catch {
+      // The journey is still cleared; without session storage the user can start it from the title screen.
+    }
     window.location.reload();
   }
 
@@ -988,5 +1001,15 @@ export class LanternValeGame {
     const dx = position.x - this.world.bossCenter.x;
     const dz = position.z - this.world.bossCenter.z;
     return dx * dx + dz * dz <= distance * distance;
+  }
+}
+
+function consumeAutoStartNewJourney(): boolean {
+  try {
+    const shouldStart = sessionStorage.getItem(AUTO_START_NEW_JOURNEY_KEY) === "1";
+    if (shouldStart) sessionStorage.removeItem(AUTO_START_NEW_JOURNEY_KEY);
+    return shouldStart;
+  } catch {
+    return false;
   }
 }
