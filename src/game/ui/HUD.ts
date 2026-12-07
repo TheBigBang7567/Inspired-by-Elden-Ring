@@ -407,14 +407,21 @@ export class HUD {
       this.audio.start(this.settings);
       this.onStart?.();
     });
-    this.element<HTMLButtonElement>("new-journey-button").addEventListener("click", () => this.openConfirmation(
-      "Begin a new journey?",
-      this.hasSave ? "The held journey on this device will be replaced. This cannot be undone." : "The lantern will be kindled from the beginning of Region 01.",
-      () => {
+    this.element<HTMLButtonElement>("new-journey-button").addEventListener("click", () => {
+      const beginNewJourney = (): void => {
         this.audio.start(this.settings);
         this.onNewJourney?.();
-      },
-    ));
+      };
+      if (!this.hasSave) {
+        beginNewJourney();
+        return;
+      }
+      this.openConfirmation(
+        "Begin a new journey?",
+        "The held journey on this device will be replaced. This cannot be undone.",
+        beginNewJourney,
+      );
+    });
     this.element<HTMLButtonElement>("title-settings-button").addEventListener("click", () => this.openSettingsFromTitle());
     this.element<HTMLButtonElement>("quit-button").addEventListener("click", () => {
       this.onQuit?.();
