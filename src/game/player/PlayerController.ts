@@ -96,6 +96,7 @@ export class PlayerController {
     this.isRigged = isRigged;
     this.swordRoot = swordRoot;
     this.shieldRoot = shieldRoot;
+    this.syncEquipmentVisuals();
     const center = options.startPosition.add(new Vector3(0, FOOT_OFFSET + 0.04, 0));
     this.physics = new PhysicsCharacterController(center, {
       capsuleHeight: CAPSULE_HEIGHT,
@@ -292,11 +293,11 @@ export class PlayerController {
       return;
     }
 
-    if (input.parryPressed && this.actionState === "free") this.tryParry();
+    if (input.parryPressed && this.actionState === "free" && this.stats.offHandEquipped) this.tryParry();
     if (this.parryWindow > 0) this.actionState = "parrying";
     else if (this.actionState === "parrying") this.actionState = "free";
 
-    this.guarding = input.guard && this.actionState === "free" && this.stats.stamina > 0;
+    this.guarding = this.stats.offHandEquipped && input.guard && this.actionState === "free" && this.stats.stamina > 0;
     if (this.guarding) {
       this.stats.stamina = Math.max(0, this.stats.stamina - 10.5 * this.stats.guardCostMultiplier * dt);
       if (this.stats.stamina <= 0) {
@@ -346,6 +347,26 @@ export class PlayerController {
       this.guarding = false;
       this.chargeTime = 0;
       if (this.actionState === "charging") this.actionState = "free";
+    }
+  }
+
+  syncEquipmentVisuals(): void {
+    this.swordRoot?.setEnabled(this.stats.mainHandEquipped);
+    this.shieldRoot?.setEnabled(this.stats.offHandEquipped);
+    if (!this.stats.mainHandEquipped && this.activeAttack) {
+      this.activeAttack.windowOpen = false;
+      this.activeAttack = null;
+      this.actionState = this.stats.isAlive ? "free" : "dead";
+      this.actionFallbackTimer = 0;
+      this.actionWindowFallbackStart = 0;
+      this.actionWindowFallbackEnd = 0;
+      this.usingFallbackAttackTiming = false;
+      this.animation.cancelAction();
+    }
+    if (!this.stats.offHandEquipped) {
+      this.guarding = false;
+      this.parryWindow = 0;
+      if (this.actionState === "parrying") this.actionState = "free";
     }
   }
 
@@ -415,6 +436,10 @@ export class PlayerController {
 
   private tryStartAttack(kind: PlayerAttackKind, charged: boolean, input: InputFrame, cameraYaw: number): boolean {
     if (!this.canUseCombat || this.actionState !== "free" || !this.stats.isAlive) return false;
+    if (!this.stats.mainHandEquipped) {
+      this.options.onAction("Equip a weapon before attacking");
+      return false;
+    }
     const staminaCost = kind === "light" ? 13 : kind === "jump" ? 17 : charged ? 31 : 25;
     if (!canAffordAction(this.stats.stamina, staminaCost) || !this.stats.spendStamina(staminaCost)) {
       this.options.onAction("Not enough stamina");
@@ -509,7 +534,7 @@ export class PlayerController {
   }
 
   private tryParry(): void {
-    if (!this.canUseCombat || this.actionState !== "free" || !this.stats.spendStamina(7)) return;
+    if (!this.canUseCombat || !this.stats.offHandEquipped || this.actionState !== "free" || !this.stats.spendStamina(7)) return;
     this.parryWindow = 0.24;
     this.actionState = "parrying";
     this.options.onAction("Parry ready");

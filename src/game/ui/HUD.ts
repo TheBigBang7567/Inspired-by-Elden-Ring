@@ -2,9 +2,10 @@ import { BESTIARY } from "../data/Bestiary";
 import { LANTERN_DISCOVERIES, REGION_LOCATIONS, REGION_ROUTES } from "../data/Region01";
 import { DEFAULT_INPUT_BINDINGS, type InputAction, type InputBindings } from "../core/InputManager";
 import { canUnlockSkill, LANTERN_SKILL_PATHS, skillById, type LanternPathId } from "../progression/LanternSkillPaths";
-import type { PlayerStats } from "../progression/PlayerStats";
+import type { EquipmentSlot, PlayerStats } from "../progression/PlayerStats";
 import { GameSettingsStore, type GameSettings } from "./GameSettings";
 import { LanternAudio } from "./LanternAudio";
+import { getDesktopBridge } from "../platform/DesktopBridge";
 
 export interface EnemyHudState {
   name: string;
@@ -55,8 +56,9 @@ export class HUD {
   onEndingReturn: (() => void) | null = null;
   onUnlockSkill: ((skillId: string) => void) | null = null;
   onEquipAbility: ((skillId: string | null) => void) | null = null;
+  onEquipmentChange: ((slot: EquipmentSlot, equipped: boolean) => boolean) | null = null;
   onUseAbility: (() => void) | null = null;
-  onSettingsChange: ((settings: Readonly<GameSettings>) => void) | null = null;
+  onSettingsChange: ((settings: Readonly<GameSettings>, changedKey?: keyof GameSettings) => void) | null = null;
   onRebind: ((action: InputAction, code: string) => boolean) | null = null;
   onResetBindings: (() => void) | null = null;
   onQuit: (() => void) | null = null;
@@ -66,6 +68,13 @@ export class HUD {
   private toastTimer = 0;
   private feedbackTimer = 0;
   private noticeTimer = 0;
+  private tooltipTimer = 0;
+  private tooltipX = 0;
+  private tooltipY = 0;
+  private tooltipSource: HTMLElement | null = null;
+  private contextItemId: string | null = null;
+  private contextEquipmentSlot: EquipmentSlot | null = null;
+  private contextReturnFocus: HTMLElement | null = null;
   private knownLocations = new Set<string>();
   private discoveredCreatures = new Set<string>();
   private knownCreatureWeaknesses = new Set<string>();
@@ -81,6 +90,7 @@ export class HUD {
   private selectedItemId = "oathblade";
   private selectedCreatureId: string | null = null;
   private selectedMapLocationId: string | null = null;
+  private mapZoom = 1;
   private stats: PlayerStats | null = null;
   private bossDefeated = false;
   private abilityCooldown = 0;
@@ -88,12 +98,32 @@ export class HUD {
   private bindings: Readonly<InputBindings> = { ...DEFAULT_INPUT_BINDINGS };
   private pendingRebind: InputAction | null = null;
   private pendingRebindButton: HTMLButtonElement | null = null;
+  private confirmationTrigger: HTMLElement | null = null;
   private readonly onCaptureKeyBound = (event: KeyboardEvent): void => this.captureBinding(event);
+  private readonly onRootKeyDownBound = (event: KeyboardEvent): void => this.handleUiKeyDown(event);
+  private readonly onFullscreenChangeBound = (): void => this.syncBrowserDisplayMode();
+  private readonly onTooltipPointerOverBound = (event: PointerEvent): void => this.handleTooltipPointerOver(event);
+  private readonly onTooltipPointerMoveBound = (event: PointerEvent): void => this.handleTooltipPointerMove(event);
+  private readonly onTooltipPointerOutBound = (event: PointerEvent): void => this.handleTooltipPointerOut(event);
+  private readonly onTooltipFocusInBound = (event: FocusEvent): void => this.handleTooltipFocusIn(event);
+  private readonly onTooltipFocusOutBound = (event: FocusEvent): void => this.handleTooltipFocusOut(event);
+  private readonly onContextMenuBound = (event: MouseEvent): void => this.handleContextMenu(event);
+  private readonly onDocumentPointerDownBound = (event: PointerEvent): void => this.dismissContextMenuOutside(event);
+  private readonly onMapWheelBound = (event: WheelEvent): void => this.handleMapWheel(event);
 
   constructor(private readonly root: HTMLElement = document.body) {
     this.applySettingsVisuals(this.settingsStore.current);
     this.renderSettings();
     this.bindControls();
+    document.addEventListener("keydown", this.onRootKeyDownBound);
+    document.addEventListener("fullscreenchange", this.onFullscreenChangeBound);
+    this.root.addEventListener("pointerover", this.onTooltipPointerOverBound);
+    this.root.addEventListener("pointermove", this.onTooltipPointerMoveBound);
+    this.root.addEventListener("pointerout", this.onTooltipPointerOutBound);
+    this.root.addEventListener("focusin", this.onTooltipFocusInBound);
+    this.root.addEventListener("focusout", this.onTooltipFocusOutBound);
+    this.root.addEventListener("contextmenu", this.onContextMenuBound);
+    document.addEventListener("pointerdown", this.onDocumentPointerDownBound, true);
   }
 
   get settings(): Readonly<GameSettings> {
@@ -103,6 +133,10 @@ export class HUD {
   setLoading(progress: number, caption: string): void {
     this.element<HTMLElement>("loading-bar").style.width = `${Math.max(0, Math.min(100, progress))}%`;
     this.element<HTMLElement>("loading-caption").textContent = caption;
+  }
+
+  setMouseCaptureHint(visible: boolean): void {
+    this.element<HTMLElement>("mouse-capture-hint").hidden = !visible;
   }
 
   setLoadingActive(active: boolean): void {
@@ -147,6 +181,7 @@ export class HUD {
 
   showPause(): void {
     this.element<HTMLElement>("pause-screen").hidden = false;
+    this.element<HTMLButtonElement>("resume-button").focus({ preventScroll: true });
   }
 
   hidePause(): void {
@@ -156,8 +191,9 @@ export class HUD {
   openNotes(tab: MenuTab = "inventory"): void {
     this.menuFromTitle = false;
     this.element<HTMLElement>("inventory-screen").hidden = false;
+    this.root.querySelectorAll<HTMLButtonElement>("[data-menu-tab]").forEach((button) => { button.disabled = false; });
     this.setMenuTab(tab);
-    this.element<HTMLButtonElement>("menu-close").focus({ preventScroll: true });
+    this.root.querySelector<HTMLButtonElement>(`[data-menu-tab="${tab}"]`)?.focus({ preventScroll: true });
   }
 
   closeNotes(): void {
@@ -180,6 +216,7 @@ export class HUD {
       button.disabled = button.dataset.menuTab !== "settings";
     });
     this.setMenuTab("settings");
+    this.root.querySelector<HTMLButtonElement>("[data-settings-group]")?.focus({ preventScroll: true });
   }
 
   closeMenuFromButton(): void {
@@ -187,6 +224,7 @@ export class HUD {
       this.menuFromTitle = false;
       this.element<HTMLElement>("inventory-screen").hidden = true;
       this.root.querySelectorAll<HTMLButtonElement>("[data-menu-tab]").forEach((button) => { button.disabled = false; });
+      this.element<HTMLButtonElement>("title-settings-button").focus({ preventScroll: true });
       return;
     }
     this.onToggleNotes?.();
@@ -208,6 +246,7 @@ export class HUD {
     this.element<HTMLElement>("skill-point-count").textContent = String(stats.lanternSkillPoints);
     this.element<HTMLElement>("ward-time").textContent = `${Math.ceil(this.wardRemaining)}s`;
     this.element<HTMLElement>("ward-buff").hidden = this.wardRemaining <= 0;
+    this.renderQuickItemSlot();
     if (this.isNotesOpen()) {
       this.renderInventory();
       this.renderEquipment();
@@ -328,18 +367,28 @@ export class HUD {
     }, durationMs);
   }
 
-  showCombatFeedback(message: string): void {
+  showCombatFeedback(message: string, options: { damageNumber?: boolean } = {}): void {
+    if (options.damageNumber ? !this.settings.damageNumbers : !this.settings.combatIndicators) return;
     const text = this.element<HTMLElement>("combat-feedback");
     text.textContent = message;
+    text.classList.toggle("is-damage-number", Boolean(options.damageNumber));
     text.classList.add("is-visible");
     window.clearTimeout(this.feedbackTimer);
-    this.feedbackTimer = window.setTimeout(() => text.classList.remove("is-visible"), 650);
+    this.feedbackTimer = window.setTimeout(() => {
+      text.classList.remove("is-visible", "is-damage-number");
+    }, 650);
     this.audio.playUiNote("select");
+  }
+
+  showDamageNumber(amount: number, label = "VIGOR"): void {
+    if (amount <= 0) return;
+    this.showCombatFeedback(`−${Math.round(amount)} ${label}`, { damageNumber: true });
   }
 
   showEnding(): void {
     this.element<HTMLElement>("ending-screen").hidden = false;
     this.root.classList.add("is-judgement");
+    this.element<HTMLButtonElement>("ending-return").focus({ preventScroll: true });
     this.audio.playUiNote("discover");
   }
 
@@ -363,6 +412,7 @@ export class HUD {
     this.hideHud();
     this.element<HTMLElement>("fatal-message").textContent = message;
     this.element<HTMLElement>("fatal-error").hidden = false;
+    this.element<HTMLButtonElement>("retry-button").focus({ preventScroll: true });
   }
 
   getStartButton(): HTMLButtonElement {
@@ -402,6 +452,9 @@ export class HUD {
       const action = element.dataset.binding as InputAction | undefined;
       if (action && action in this.bindings) element.textContent = bindingLabel(this.bindings[action]);
     });
+    this.element<HTMLButtonElement>("map-button").title = `Wayfarer's ledger · ${bindingLabel(this.bindings.notes)}`;
+    this.renderQuickItemSlot();
+    this.renderAbilitySlot();
     this.renderControlBindings();
   }
 
@@ -410,6 +463,19 @@ export class HUD {
     window.clearTimeout(this.toastTimer);
     window.clearTimeout(this.feedbackTimer);
     window.clearTimeout(this.noticeTimer);
+    window.clearTimeout(this.tooltipTimer);
+    document.removeEventListener("keydown", this.onRootKeyDownBound);
+    document.removeEventListener("fullscreenchange", this.onFullscreenChangeBound);
+    this.root.removeEventListener("pointerover", this.onTooltipPointerOverBound);
+    this.root.removeEventListener("pointermove", this.onTooltipPointerMoveBound);
+    this.root.removeEventListener("pointerout", this.onTooltipPointerOutBound);
+    this.root.removeEventListener("focusin", this.onTooltipFocusInBound);
+    this.root.removeEventListener("focusout", this.onTooltipFocusOutBound);
+    this.root.removeEventListener("contextmenu", this.onContextMenuBound);
+    document.removeEventListener("pointerdown", this.onDocumentPointerDownBound, true);
+    this.element<HTMLElement>("world-map").removeEventListener("wheel", this.onMapWheelBound);
+    this.hideContextMenu();
+    this.hideTooltip();
     this.audio.dispose();
   }
 
@@ -444,8 +510,14 @@ export class HUD {
       if (!this.onQuit) this.showToast("Close this browser tab to leave the Vale.", 2500);
     });
     this.element<HTMLButtonElement>("resume-button").addEventListener("click", () => this.onResume?.());
-    this.element<HTMLButtonElement>("quick-heal").addEventListener("click", () => this.onUseFlask?.());
-    this.element<HTMLButtonElement>("ability-use-button").addEventListener("click", () => this.onUseAbility?.());
+    this.element<HTMLButtonElement>("quick-heal").addEventListener("click", () => {
+      this.onUseFlask?.();
+      this.focusGameplayCanvas();
+    });
+    this.element<HTMLButtonElement>("ability-use-button").addEventListener("click", () => {
+      this.onUseAbility?.();
+      this.focusGameplayCanvas();
+    });
     this.element<HTMLButtonElement>("map-button").addEventListener("click", () => {
       this.onToggleNotes?.();
       this.setMenuTab("map");
@@ -484,22 +556,37 @@ export class HUD {
 
     this.element<HTMLElement>("skill-path-picker").addEventListener("click", (event) => {
       const button = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-skill-path]");
-      if (!button) return;
-      this.activeSkillPath = button.dataset.skillPath as LanternPathId;
-      const path = LANTERN_SKILL_PATHS.find((entry) => entry.id === this.activeSkillPath);
+      const pathId = button?.dataset.skillPath as LanternPathId | undefined;
+      if (!pathId) return;
+      this.activeSkillPath = pathId;
+      const path = LANTERN_SKILL_PATHS.find((entry) => entry.id === pathId);
       this.selectedSkillId = path?.skills[0]?.id ?? "ember-edge";
       this.renderSkillMenu();
+      this.focusSkillPath(pathId);
     });
     this.element<HTMLElement>("skill-tree").addEventListener("click", (event) => {
       const button = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-skill-id]");
-      if (!button) return;
-      this.selectedSkillId = button.dataset.skillId ?? this.selectedSkillId;
+      const skillId = button?.dataset.skillId;
+      if (!skillId) return;
+      this.selectedSkillId = skillId;
       this.renderSkillMenu();
+      this.focusSkillNode(skillId);
     });
     this.element<HTMLButtonElement>("skill-unlock-button").addEventListener("click", () => {
       const skillId = this.selectedSkillId;
-      if (skillId) this.onUnlockSkill?.(skillId);
-      if (this.stats) this.renderSkillMenu();
+      const skill = skillById(skillId);
+      if (!this.stats || !skill || !canUnlockSkill(this.stats, skill)) return;
+      this.openConfirmation(
+        `Kindle ${skill.name}?`,
+        `Spend ${skill.cost} Lantern Skill ${skill.cost === 1 ? "Point" : "Points"} to unlock this skill. ${skill.effect}`,
+        () => {
+          this.onUnlockSkill?.(skillId);
+          if (this.stats) this.renderSkillMenu();
+          this.focusSkillNode(skillId);
+        },
+        `KINDLE · ${skill.cost} ${skill.cost === 1 ? "POINT" : "POINTS"}`,
+        "KEEP POINTS",
+      );
     });
     this.element<HTMLButtonElement>("skill-equip-button").addEventListener("click", () => {
       const skillId = this.selectedSkillId;
@@ -507,41 +594,225 @@ export class HUD {
       const next = this.stats.equippedAbilityId === skillId ? null : skillId;
       this.onEquipAbility?.(next);
       if (this.stats) this.renderSkillMenu();
+      this.focusSkillNode(skillId);
     });
-    this.element<HTMLElement>("inventory-list").addEventListener("click", (event) => {
+    const inventoryList = this.element<HTMLElement>("inventory-list");
+    inventoryList.addEventListener("click", (event) => {
       const button = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-item-id]");
       if (!button) return;
       this.selectedItemId = button.dataset.itemId ?? this.selectedItemId;
       this.renderInventory();
+      this.focusInventoryItem(this.selectedItemId);
     });
-    this.element<HTMLElement>("inventory-item-detail").addEventListener("click", (event) => {
-      const button = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-use-flask]");
-      if (button) this.onUseFlask?.();
+    inventoryList.addEventListener("dragstart", (event) => {
+      const button = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-item-id]");
+      const itemId = button?.dataset.itemId;
+      if (!button || !itemId || !this.equipmentSlotForItem(itemId)) return;
+      event.dataTransfer?.setData("text/plain", itemId);
+      if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
+    });
+    const equipmentSlots = this.element<HTMLElement>("equipment-slots");
+    equipmentSlots.addEventListener("click", (event) => {
+      const button = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-equipment-slot]");
+      const slot = button?.dataset.equipmentSlot as EquipmentSlot | undefined;
+      if (slot) this.requestEquipmentToggle(slot);
+    });
+    equipmentSlots.addEventListener("dragover", (event) => {
+      if ((event.target as HTMLElement).closest("[data-equipment-slot]")) event.preventDefault();
+    });
+    equipmentSlots.addEventListener("drop", (event) => {
+      const target = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-equipment-slot]");
+      const slot = target?.dataset.equipmentSlot as EquipmentSlot | undefined;
+      const itemId = event.dataTransfer?.getData("text/plain");
+      if (!slot || !itemId) return;
+      event.preventDefault();
+      if (this.equipmentSlotForItem(itemId) !== slot) {
+        this.showToast("That item does not fit this slot.", 1400);
+        return;
+      }
+      if (!this.isEquipmentEquipped(slot)) this.applyEquipmentChange(slot, true);
+    });
+    this.element<HTMLElement>("inventory-item-detail").addEventListener("click",  (event) => {
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      const use = target?.closest<HTMLButtonElement>("[data-use-flask]");
+      if (use) {
+        this.confirmFlaskUse();
+        return;
+      }
+      const equipmentAction = target?.closest<HTMLButtonElement>("[data-equipment-action]");
+      const slot = equipmentAction?.dataset.equipmentAction as EquipmentSlot | undefined;
+      if (slot) this.requestEquipmentToggle(slot);
     });
     this.element<HTMLElement>("bestiary-list").addEventListener("click", (event) => {
       const button = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-creature-id]");
-      if (!button) return;
-      this.selectedCreatureId = button.dataset.creatureId ?? null;
+      const creatureId = button?.dataset.creatureId;
+      if (!creatureId) return;
+      this.selectedCreatureId = creatureId;
       this.renderBestiary();
+      this.focusBestiaryEntry(creatureId);
     });
-    this.element<HTMLElement>("world-map").addEventListener("click", (event) => {
-      const button = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-map-location]");
-      if (!button) return;
-      this.selectedMapLocationId = button.dataset.mapLocation ?? null;
-      this.renderMapDetail();
+    const worldMap = this.element<HTMLElement>("world-map");
+    worldMap.addEventListener("click", (event) => {
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      const zoomButton = target?.closest<HTMLButtonElement>("[data-map-zoom]");
+      if (zoomButton) {
+        if (zoomButton.dataset.mapZoom === "in") this.setMapZoom(this.mapZoom + 0.12);
+        else if (zoomButton.dataset.mapZoom === "out") this.setMapZoom(this.mapZoom - 0.12);
+        else this.setMapZoom(1);
+        return;
+      }
+      const button = target?.closest<HTMLButtonElement>("[data-map-location]");
+      const locationId = button?.dataset.mapLocation;
+      if (!locationId) return;
+      this.selectedMapLocationId = locationId;
       this.updateMap();
+      this.focusMapMarker(locationId);
     });
+    worldMap.addEventListener("wheel", this.onMapWheelBound, { passive: false });
     this.element<HTMLElement>("key-binding-list").addEventListener("click", (event) => {
       const button = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-rebind]");
       if (button) this.beginRebind(button.dataset.rebind as InputAction, button);
     });
-    this.root.addEventListener("keydown", (event) => {
-      if (this.menuFromTitle && event.key === "Escape" && this.isNotesOpen()) {
+
+  }
+
+  private handleUiKeyDown(event: KeyboardEvent): void {
+    const dialog = this.element<HTMLElement>("confirm-dialog");
+    if (!dialog.hidden) {
+      event.stopPropagation();
+      if (event.key === "Escape") {
+        this.closeConfirmation();
         event.preventDefault();
-        this.closeMenuFromButton();
+        event.stopPropagation();
+        return;
       }
-      if (event.key === "Enter" && (event.target as HTMLElement).id === "confirm-dialog") this.acceptConfirmation();
-    });
+      if (event.key === "Tab") this.trapConfirmationFocus(event, dialog);
+      this.navigateFocusWithKeyboard(event);
+      return;
+    }
+
+    const contextMenu = this.element<HTMLElement>("inventory-context-menu");
+    if (event.key === "Escape" && !contextMenu.hidden) {
+      this.hideContextMenu(true);
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    if (!contextMenu.hidden) {
+      event.stopPropagation();
+      if (event.key === "Tab") this.trapFocusWithin(event, contextMenu);
+      this.navigateFocusWithKeyboard(event);
+      return;
+    }
+
+    const activeModal = ["inventory-screen", "pause-screen", "ending-screen", "fatal-error"]
+      .map((id) => this.element<HTMLElement>(id))
+      .find((element) => !element.hidden);
+    if (activeModal && event.key === "Tab") this.trapFocusWithin(event, activeModal);
+    const endingScreen = this.element<HTMLElement>("ending-screen");
+    if (!endingScreen.hidden && event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      this.element<HTMLButtonElement>("ending-return").focus({ preventScroll: true });
+      return;
+    }
+
+    const target = event.target instanceof HTMLElement ? event.target : null;
+    if (event.key === "Enter" && !this.element<HTMLElement>("boot-screen").hidden
+      && this.element<HTMLElement>("inventory-screen").hidden
+      && !target?.closest("button, input, select, textarea, [contenteditable='true']")) {
+      const startButton = this.root.querySelector<HTMLButtonElement>("#main-menu-actions button:not(:disabled)");
+      if (startButton) {
+        event.preventDefault();
+        startButton.click();
+        return;
+      }
+    }
+
+    const notesShortcut = event.code === this.bindings.notes;
+    const pauseShortcut = event.code === this.bindings.pause;
+    if (this.isNotesOpen() && (notesShortcut || pauseShortcut)) {
+      this.closeMenuFromButton();
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    if (this.isPauseOpen() && (pauseShortcut || event.code === this.bindings.dodge)) {
+      this.onResume?.();
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    if (event.key === "Escape") {
+      if (this.isNotesOpen()) {
+        this.closeMenuFromButton();
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+      if (this.isPauseOpen()) {
+        this.onResume?.();
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+      if (this.root.classList.contains("is-gameplay")) {
+        this.root.querySelector<HTMLCanvasElement>("#game-canvas")?.focus({ preventScroll: true });
+        event.preventDefault();
+      }
+    }
+    this.navigateFocusWithKeyboard(event);
+  }
+
+  private trapConfirmationFocus(event: KeyboardEvent, dialog: HTMLElement): void {
+    this.trapFocusWithin(event, dialog);
+  }
+
+  private trapFocusWithin(event: KeyboardEvent, container: HTMLElement): void {
+    const focusable = [...container.querySelectorAll<HTMLElement>("button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex='-1'])")]
+      .filter((element) => !element.closest("[hidden]") && getComputedStyle(element).display !== "none");
+    if (focusable.length === 0) return;
+    const current = focusable.indexOf(document.activeElement as HTMLElement);
+    const nextIndex = event.shiftKey
+      ? current <= 0 ? focusable.length - 1 : current - 1
+      : current === focusable.length - 1 ? 0 : current < 0 ? 0 : current + 1;
+    if (current < 0 || (event.shiftKey && current === 0) || (!event.shiftKey && current === focusable.length - 1)) {
+      event.preventDefault();
+      focusable[nextIndex]?.focus({ preventScroll: true });
+    }
+  }
+
+  private navigateFocusWithKeyboard(event: KeyboardEvent): void {
+    const target = event.target instanceof HTMLElement ? event.target : null;
+    let group = target?.closest<HTMLElement>("[data-keyboard-nav]") ?? null;
+    if (!group && !this.element<HTMLElement>("boot-screen").hidden
+      && this.element<HTMLElement>("inventory-screen").hidden
+      && this.element<HTMLElement>("confirm-dialog").hidden) {
+      group = this.element<HTMLElement>("main-menu-actions");
+    }
+    if (!group) return;
+
+    const orientation = group.dataset.keyboardNav;
+    const direction = event.key === "ArrowDown" && (orientation === "vertical" || orientation === "grid") ? 1
+      : event.key === "ArrowUp" && (orientation === "vertical" || orientation === "grid") ? -1
+        : event.key === "ArrowRight" && (orientation === "horizontal" || orientation === "grid") ? 1
+          : event.key === "ArrowLeft" && (orientation === "horizontal" || orientation === "grid") ? -1
+            : 0;
+    const goFirst = event.key === "Home";
+    const goLast = event.key === "End";
+    if (!direction && !goFirst && !goLast) return;
+
+    const candidates = [...group.querySelectorAll<HTMLElement>("button:not(:disabled), [role='button']:not([aria-disabled='true'])")]
+      .filter((element) => !element.closest("[hidden]") && getComputedStyle(element).display !== "none");
+    if (candidates.length === 0) return;
+    event.preventDefault();
+    const current = candidates.indexOf(target?.closest<HTMLElement>("button, [role='button']") ?? document.activeElement as HTMLElement);
+    const index = goFirst ? 0 : goLast ? candidates.length - 1
+      : current < 0 ? (direction > 0 ? 0 : candidates.length - 1)
+        : (current + direction + candidates.length) % candidates.length;
+    const next = candidates[index];
+    next?.focus({ preventScroll: true });
+    next?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }
 
   private navigate(elements: Iterable<HTMLElement>, previous: boolean, next: boolean, activate: boolean): void {
@@ -576,7 +847,7 @@ export class HUD {
     this.renderSettings();
     this.applySettingsVisuals(settings);
     this.audio.applyVolumes(settings);
-    this.onSettingsChange?.(settings);
+    this.onSettingsChange?.(settings, key);
   }
 
   private renderSettings(): void {
@@ -589,24 +860,40 @@ export class HUD {
       else input.value = String(value);
     });
     const fullscreen = this.element<HTMLButtonElement>("fullscreen-toggle");
-    fullscreen.textContent = document.fullscreenElement ? "EXIT FULLSCREEN" : "ENTER FULLSCREEN";
+    const fullscreenActive = getDesktopBridge()
+      ? settings.displayMode === "borderless"
+      : Boolean(document.fullscreenElement);
+    fullscreen.textContent = fullscreenActive ? "EXIT FULLSCREEN" : "ENTER FULLSCREEN";
+    this.element<HTMLSelectElement>("setting-resolution").disabled = !getDesktopBridge();
     this.setSettingsGroup(this.activeSettingsGroup);
   }
 
   private applySettingsVisuals(settings: Readonly<GameSettings>): void {
+    this.root.style.setProperty("--ui-scale", String(settings.uiScale));
     this.root.classList.toggle("is-reduced-motion", settings.reducedMotion);
     this.root.classList.toggle("is-high-contrast", settings.highContrast);
     this.root.classList.toggle("hud-settings-hidden", !settings.hudVisible);
   }
 
-  private async toggleFullscreen(): Promise<void> {
-    try {
-      if (document.fullscreenElement) await document.exitFullscreen();
-      else await this.root.requestFullscreen();
-      this.renderSettings();
-    } catch {
-      this.showToast("Fullscreen is not available in this browser context.", 1900);
-    }
+  syncBrowserDisplayMode(): void {
+    if (getDesktopBridge()) return;
+    const displayMode = document.fullscreenElement ? "borderless" : "windowed";
+    const settings = this.settingsStore.current.displayMode === displayMode
+      ? this.settingsStore.current
+      : this.settingsStore.update({ displayMode });
+    this.renderSettings();
+    this.applySettingsVisuals(settings);
+  }
+
+  private toggleFullscreen(): void {
+    const desktop = getDesktopBridge();
+    const nextMode = desktop
+      ? this.settings.displayMode === "borderless" ? "windowed" : "borderless"
+      : document.fullscreenElement ? "windowed" : "borderless";
+    const settings = this.settingsStore.update({ displayMode: nextMode });
+    this.renderSettings();
+    this.applySettingsVisuals(settings);
+    this.onSettingsChange?.(settings, "displayMode");
   }
 
   private setMenuTab(tab: MenuTab | undefined): void {
@@ -657,8 +944,11 @@ export class HUD {
       button.type = "button";
       button.className = `inventory-item${item.id === this.selectedItemId ? " is-selected" : ""}`;
       button.dataset.itemId = item.id;
+      button.dataset.tooltip = this.itemTooltip(item);
+      button.setAttribute("aria-describedby", "hover-tooltip");
       button.setAttribute("role", "option");
       button.setAttribute("aria-selected", String(item.id === this.selectedItemId));
+      button.draggable = this.equipmentSlotForItem(item.id) !== null;
       const glyph = document.createElement("span");
       glyph.className = "item-glyph";
       glyph.textContent = item.symbol;
@@ -686,13 +976,24 @@ export class HUD {
     statList.className = "detail-stats";
     for (const stat of selected.stats) statList.append(this.textElement("span", "detail-stat", stat));
     detail.append(statList);
+    const equipmentSlot = this.equipmentSlotForItem(selected.id);
+    if (equipmentSlot) {
+      const equipped = this.isEquipmentEquipped(equipmentSlot);
+      const action = document.createElement("button");
+      action.type = "button";
+      action.className = "secondary-button settings-button";
+      action.dataset.equipmentAction = equipmentSlot;
+      action.textContent = equipped ? `UNEQUIP FROM ${this.equipmentSlotLabel(equipmentSlot)}` : `EQUIP TO ${this.equipmentSlotLabel(equipmentSlot)}`;
+      detail.append(action);
+    }
     if (selected.usable) {
       const use = document.createElement("button");
       use.type = "button";
       use.className = "secondary-button settings-button";
       use.dataset.useFlask = "true";
       use.textContent = "DRINK GLOAM DRAUGHT";
-      use.disabled = selected.quantity <= 0 || stats.health >= stats.maxHealth;
+      use.disabled = selected.quantity <= 0 || stats.health >= stats.maxHealth || !stats.quickItemEquipped;
+      use.dataset.tooltip = stats.quickItemEquipped ? "Drink one Gloam Draught. You will be asked to confirm before consuming it." : "Equip a Gloam Draught in the quick item slot before using it.";
       detail.append(use);
     }
     const summary = this.element<HTMLElement>("inventory-summary");
@@ -706,9 +1007,9 @@ export class HUD {
 
   private inventoryItems(stats: PlayerStats): InventoryItem[] {
     const items: InventoryItem[] = [
-      { id: "oathblade", name: "Gloam Oathblade", category: "WEAPON", symbol: "╱", quantity: 1, equipped: true, description: "The Wayfarer's broad blade, drawn from the last watchfire at Ashen Gate. Its edge carries the weight of the road, not a vow of class or blood.", stats: [`${stats.attackPower} BASE ATTACK`, "HEAVY · POISE BREAK"] },
-      { id: "buckler", name: "Wayfarer's Buckler", category: "OFF-HAND", symbol: "⬡", quantity: 1, equipped: true, description: "A weathered heater shield of oak and iron. Raise the guard to blunt a strike, or turn the instant into a timed parry.", stats: [`${Math.round((1 - stats.guardCostMultiplier) * 100)}% GUARD EFFICIENCY`, "PARRY WINDOW · 0.24 S"] },
-      { id: "gloam-draught", name: "Gloam Draught", category: "CONSUMABLE", symbol: "◍", quantity: stats.flasks, description: "A dark, ember-flecked cordial. Restores the Wayfarer's vigor; the Thread Keeper skill improves its healing.", stats: [`${Math.round((56 + stats.vigor) * stats.flaskHealingMultiplier)} VIGOR RESTORED`, "QUICK ITEM · R"], usable: true },
+      { id: "oathblade", name: "Gloam Oathblade", category: "MAIN HAND", symbol: "╱", quantity: 1, equipped: stats.mainHandEquipped, description: "The Wayfarer's broad blade, drawn from the last watchfire at Ashen Gate. Its edge carries the weight of the road, not a vow of class or blood.", stats: [stats.mainHandEquipped ? `${stats.attackPower} BASE ATTACK` : "MELEE ATTACKS DISABLED WHILE UNEQUIPPED", "HEAVY · POISE BREAK"] },
+      { id: "buckler", name: "Wayfarer's Buckler", category: "OFF-HAND", symbol: "⬡", quantity: 1, equipped: stats.offHandEquipped, description: "A weathered heater shield of oak and iron. Raise the guard to blunt a strike, or turn the instant into a timed parry.", stats: [stats.offHandEquipped ? `${Math.round((1 - stats.guardCostMultiplier) * 100)}% GUARD EFFICIENCY` : "GUARD AND PARRY DISABLED WHILE UNEQUIPPED", "PARRY WINDOW · 0.24 S"] },
+      { id: "gloam-draught", name: "Gloam Draught", category: "QUICK ITEM", symbol: "◍", quantity: stats.flasks, equipped: stats.quickItemEquipped, description: "A dark, ember-flecked cordial. Restores the Wayfarer's vigor; the Thread Keeper skill improves its healing.", stats: [stats.quickItemEquipped ? `${Math.round((56 + stats.vigor) * stats.flaskHealingMultiplier)} VIGOR RESTORED` : "EQUIP IN QUICK ITEM SLOT TO USE", `QUICK ITEM · ${bindingLabel(this.bindings.quickHeal)}`], usable: true },
     ];
     if (stats.shards > 0) items.push({ id: "mothglass", name: "Mothglass Shard", category: "MATERIAL", symbol: "✧", quantity: stats.shards, description: "A shard of pale glass that holds warmth without a flame. Found in a cache revealed by the Wayfarer's Lantern.", stats: ["MATERIAL · REGION 01"] });
     if (stats.emberThreads > 0) items.push({ id: "ember-thread", name: "Ember Thread", category: "MATERIAL", symbol: "⟢", quantity: stats.emberThreads, description: "A strand of the drowned bell's memory. Its warmth remains after the sound is gone.", stats: ["MATERIAL · REGION 01"] });
@@ -718,30 +1019,58 @@ export class HUD {
   }
 
   private renderEquipment(): void {
-    if (!this.stats) return;
+    const stats = this.stats;
+    if (!stats) return;
     const slots = this.element<HTMLElement>("equipment-slots");
     slots.replaceChildren();
-    const definitions: [string, string, string, string][] = [
-      ["MAIN HAND", "Gloam Oathblade", "╱", `${this.stats.attackPower} attack · heavy strikes break poise`],
-      ["OFF-HAND", "Wayfarer's Buckler", "⬡", `${Math.round((1 - this.stats.guardCostMultiplier) * 100)}% guard efficiency · timed parry`],
-      ["RELIC", "Wayfarer's Lantern", "◈", `${Math.floor(this.stats.lantern)} / ${this.stats.maxLantern} charge · reveal and pulse`],
-      ["QUICK ITEM", "Gloam Draught", "◍", `${this.stats.flasks} carried · restores ${Math.round((56 + this.stats.vigor) * this.stats.flaskHealingMultiplier)} vigor`],
+    const definitions: Array<{
+      category: string;
+      name: string;
+      symbol: string;
+      description: string;
+      slot?: EquipmentSlot;
+      itemId?: string;
+      equipped?: boolean;
+      tooltip?: string;
+    }> = [
+      { category: "MAIN HAND", name: stats.mainHandEquipped ? "Gloam Oathblade" : "Empty · Main Hand", symbol: "╱", description: stats.mainHandEquipped ? `${stats.attackPower} attack · heavy strikes break poise` : "Melee attacks are unavailable until a weapon is equipped.", slot: "mainHand", itemId: "oathblade", equipped: stats.mainHandEquipped, tooltip: this.equipmentTooltip("mainHand") },
+      { category: "OFF-HAND", name: stats.offHandEquipped ? "Wayfarer's Buckler" : "Empty · Off-hand", symbol: "⬡", description: stats.offHandEquipped ? `${Math.round((1 - stats.guardCostMultiplier) * 100)}% guard efficiency · timed parry` : "Guarding and timed parries are unavailable until a shield is equipped.", slot: "offHand", itemId: "buckler", equipped: stats.offHandEquipped, tooltip: this.equipmentTooltip("offHand") },
+      { category: "RELIC", name: "Wayfarer's Lantern", symbol: "◈", description: `${Math.floor(stats.lantern)} / ${stats.maxLantern} charge · reveal and pulse`, tooltip: "The Wayfarer's Lantern is required for this region's discoveries and cannot be unequipped." },
+      { category: "QUICK ITEM", name: stats.quickItemEquipped ? "Gloam Draught" : "Empty · Quick Item", symbol: "◍", description: stats.quickItemEquipped ? `${stats.flasks} carried · restores ${Math.round((56 + stats.vigor) * stats.flaskHealingMultiplier)} vigor` : `${stats.flasks} Gloam Draughts carried · equip one to use the quick-item binding.`, slot: "quickItem", itemId: "gloam-draught", equipped: stats.quickItemEquipped, tooltip: this.equipmentTooltip("quickItem") },
     ];
-    for (const [category, name, symbol, description] of definitions) {
-      const card = document.createElement("article");
-      card.className = "equipment-slot";
-      card.append(this.textElement("span", "equipment-symbol", symbol), this.textElement("span", "slot-category", category), this.textElement("strong", "", name), this.textElement("small", "", description));
+    for (const definition of definitions) {
+      const card = document.createElement(definition.slot ? "button" : "article");
+      if (definition.slot) {
+        const button = card as HTMLButtonElement;
+        button.type = "button";
+        button.dataset.equipmentSlot = definition.slot;
+        if (definition.itemId) button.dataset.itemId = definition.itemId;
+        button.setAttribute("aria-pressed", String(definition.equipped));
+        button.setAttribute("aria-label", `${definition.category}: ${definition.name}. Click to ${definition.equipped ? "unequip" : "equip"}.`);
+      }
+      card.className = `equipment-slot${definition.slot && !definition.equipped ? " is-empty" : ""}`;
+      if (definition.tooltip) {
+        card.dataset.tooltip = definition.tooltip;
+        card.setAttribute("aria-describedby", "hover-tooltip");
+      }
+      card.append(
+        this.textElement("span", "equipment-symbol", definition.symbol),
+        this.textElement("span", "slot-category", definition.category),
+        this.textElement("strong", "", definition.name),
+        this.textElement("small", "", definition.description),
+      );
+      if (definition.slot) card.append(this.textElement("span", "equipment-status", definition.equipped ? "EQUIPPED · CLICK TO REMOVE" : "EMPTY · CLICK TO EQUIP"));
       slots.append(card);
     }
     const derived = this.element<HTMLElement>("equipment-stat-list");
     derived.replaceChildren();
     for (const [label, value] of [
-      ["ATTACK POWER", String(this.stats.attackPower)],
-      ["HEALTH", `${Math.ceil(this.stats.health)} / ${this.stats.maxHealth}`],
-      ["STAMINA", `${Math.ceil(this.stats.stamina)} / ${this.stats.maxStamina}`],
-      ["LANTERN", `${Math.floor(this.stats.lantern)} / ${this.stats.maxLantern}`],
-      ["DAMAGE REDUCTION", `${Math.round(this.stats.damageReduction * 100)}%`],
-      ["EQUIPMENT LOAD", "LIGHT · 2 PIECES"],
+      ["ATTACK POWER", String(stats.attackPower)],
+      ["HEALTH", `${Math.ceil(stats.health)} / ${stats.maxHealth}`],
+      ["STAMINA", `${Math.ceil(stats.stamina)} / ${stats.maxStamina}`],
+      ["LANTERN", `${Math.floor(stats.lantern)} / ${stats.maxLantern}`],
+      ["DAMAGE REDUCTION", `${Math.round(stats.damageReduction * 100)}%`],
+      ["EQUIPMENT LOAD", `${Number(stats.mainHandEquipped) + Number(stats.offHandEquipped)} · ${stats.quickItemEquipped ? "QUICK ITEM READY" : "NO QUICK ITEM"}`],
     ]) derived.append(this.derivedRow(label, value));
   }
 
@@ -755,6 +1084,8 @@ export class HUD {
       button.type = "button";
       button.className = `skill-path-card${path.id === this.activeSkillPath ? " is-selected" : ""}`;
       button.dataset.skillPath = path.id;
+      button.dataset.tooltip = `${path.title} · ${path.epithet}\n${path.description}\nSkills can be mixed with other paths.`;
+      button.setAttribute("aria-describedby", "hover-tooltip");
       button.setAttribute("role", "tab");
       button.setAttribute("aria-selected", String(path.id === this.activeSkillPath));
       button.dataset.path = path.id;
@@ -779,6 +1110,10 @@ export class HUD {
       button.setAttribute("role", "treeitem");
       button.setAttribute("aria-selected", String(skill.id === this.selectedSkillId));
       button.setAttribute("aria-label", `${skill.name}, ${unlocked ? "unlocked" : canUnlock ? "available" : "locked"}`);
+      const missingRequirements = skill.requires.filter((requiredId) => !stats?.hasSkill(requiredId)).map((id) => skillById(id)?.name ?? id);
+      const requirementText = missingRequirements.length ? `Requires ${missingRequirements.join(" and ")}.` : `Cost: ${skill.cost} Lantern Skill ${skill.cost === 1 ? "Point" : "Points"}.`;
+      button.dataset.tooltip = `${skill.name} · ${unlocked ? "KINDLED" : canUnlock ? "AVAILABLE" : "SEALED"}\n${skill.summary}\nEffect: ${skill.effect}\n${requirementText}`;
+      button.setAttribute("aria-describedby", "hover-tooltip");
       button.append(this.textElement("span", "skill-node-icon", skill.icon));
       const label = document.createElement("span");
       label.append(this.textElement("strong", "", skill.name), this.textElement("small", "", `${skill.kind.toUpperCase()} · TIER ${skill.tier} · ${skill.cost} ${skill.cost === 1 ? "POINT" : "POINTS"}`));
@@ -818,6 +1153,25 @@ export class HUD {
     equip.textContent = stats?.equippedAbilityId === skill.id ? "UNATTUNE ABILITY" : "ATTUNE ABILITY";
   }
 
+  private renderQuickItemSlot(): void {
+    const button = this.element<HTMLButtonElement>("quick-heal");
+    const stats = this.stats;
+    const binding = bindingLabel(this.bindings.quickHeal);
+    if (!stats) {
+      button.disabled = true;
+      button.title = `Gloam Draught · ${binding}`;
+      button.setAttribute("aria-label", `Gloam Draught, keyboard ${binding}`);
+      return;
+    }
+    button.disabled = !stats.quickItemEquipped || stats.flasks <= 0 || stats.health >= stats.maxHealth;
+    const status = !stats.quickItemEquipped ? "Equip a Gloam Draught in the quick item slot first"
+      : stats.flasks <= 0 ? "No Gloam Draughts remain"
+        : stats.health >= stats.maxHealth ? "Vigor is already whole"
+          : "Drink a Gloam Draught";
+    button.title = `${status} · ${binding}`;
+    button.setAttribute("aria-label", `${status}. Keyboard shortcut ${binding}.`);
+  }
+
   private renderAbilitySlot(): void {
     const button = this.element<HTMLButtonElement>("ability-use-button");
     const name = this.element<HTMLElement>("ability-slot-name");
@@ -825,11 +1179,18 @@ export class HUD {
     const icon = this.element<HTMLElement>("ability-slot-icon");
     const skill = this.stats?.equippedAbilityId ? skillById(this.stats.equippedAbilityId) : undefined;
     const usable = Boolean(skill && skill.kind === "active");
-    button.disabled = !usable || this.abilityCooldown > 0;
+    const needsWeapon = skill?.id === "cinder-lance" && !this.stats?.mainHandEquipped;
+    button.disabled = !usable || this.abilityCooldown > 0 || needsWeapon;
     icon.textContent = skill?.icon ?? "✧";
     name.textContent = skill?.name.toUpperCase() ?? "NO ABILITY";
-    state.textContent = this.abilityCooldown > 0 ? `RECOVERING · ${this.abilityCooldown.toFixed(1)}s` : usable ? "ACTIVE SKILL · READY" : "UNLOCK AN ACTIVE SKILL";
-    button.title = usable ? `${skill?.name} · V` : "Unlock and attune an active Lantern skill";
+    state.textContent = this.abilityCooldown > 0 ? `RECOVERING · ${this.abilityCooldown.toFixed(1)}s`
+      : needsWeapon ? "EQUIP A MAIN-HAND WEAPON"
+        : usable ? "ACTIVE SKILL · READY" : "UNLOCK AN ACTIVE SKILL";
+    button.title = needsWeapon ? "Cinder Lance requires the Gloam Oathblade in the main hand"
+      : usable ? `${skill?.name} · ${bindingLabel(this.bindings.ability)}` : "Unlock and attune an active Lantern skill";
+    button.dataset.tooltip = needsWeapon ? `Cinder Lance\nEquip the Gloam Oathblade in the main hand to use this skill.\nKeyboard: ${bindingLabel(this.bindings.ability)}.`
+      : usable ? `${skill?.name}\n${skill?.summary ?? ""}\n${skill?.effect ?? ""}\nKeyboard: ${bindingLabel(this.bindings.ability)}.`
+        : "Unlock and attune an active Lantern skill to use it.";
   }
 
   private renderCharacter(): void {
@@ -963,10 +1324,35 @@ export class HUD {
     }
   }
 
+  private handleMapWheel(event: WheelEvent): void {
+    const direction = Math.sign(event.deltaY);
+    if (!direction) return;
+    event.preventDefault();
+    this.setMapZoom(this.mapZoom - direction * 0.12);
+  }
+
+  private setMapZoom(value: number): void {
+    this.mapZoom = Math.round(Math.max(0.8, Math.min(2.4, value)) * 100) / 100;
+    const map = this.element<HTMLElement>("world-map");
+    const mapContents = map.querySelector<HTMLElement>(".map-contents");
+    if (mapContents) mapContents.style.transform = `scale(${this.mapZoom})`;
+    const resetButton = map.querySelector<HTMLButtonElement>('[data-map-zoom="reset"]');
+    if (resetButton) resetButton.textContent = `${Math.round(this.mapZoom * 100)}%`;
+    map.setAttribute("aria-label", this.mapAriaLabel());
+  }
+
+  private mapAriaLabel(): string {
+    return `Parchment map of discovered Region 01 locations · ${Math.round(this.mapZoom * 100)} percent. Scroll or use zoom buttons.`;
+  }
+
   private updateMap(): void {
     const map = this.element<HTMLElement>("world-map");
     if (!map) return;
     map.replaceChildren();
+    map.setAttribute("aria-label", this.mapAriaLabel());
+    const mapContents = document.createElement("div");
+    mapContents.className = "map-contents";
+    mapContents.style.transform = `scale(${this.mapZoom})`;
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("viewBox", "0 0 100 100");
     svg.setAttribute("preserveAspectRatio", "none");
@@ -991,7 +1377,7 @@ export class HUD {
       if (route.secret) line.classList.add("is-secret");
       svg.append(line);
     }
-    map.append(svg);
+    mapContents.append(svg);
     for (const location of REGION_LOCATIONS) {
       const known = this.knownLocations.has(location.id);
       const marker = document.createElement("button");
@@ -1002,11 +1388,30 @@ export class HUD {
       marker.style.left = `${coords.x}%`;
       marker.style.top = `${coords.y}%`;
       marker.setAttribute("aria-label", known ? `${location.name}${location.id === this.currentLocation ? ", current location" : ""}` : "Uncharted location");
-      marker.title = known ? location.name : "Uncharted ground";
+      marker.dataset.tooltip = known ? `${location.name}\n${location.description}` : "Uncharted ground · carry the lantern and record what it reveals.";
+      marker.setAttribute("aria-describedby", "hover-tooltip");
       marker.append(this.textElement("span", "marker-stone", known ? location.id === this.currentLocation ? "✦" : "•" : "?"));
       marker.append(this.textElement("span", "marker-label", known ? location.shortName : "Uncharted"));
-      map.append(marker);
+      mapContents.append(marker);
     }
+    map.append(mapContents);
+    const zoomControls = document.createElement("div");
+    zoomControls.className = "map-zoom-controls";
+    zoomControls.setAttribute("aria-label", "Map zoom controls");
+    for (const control of [
+      { action: "out", label: "−", name: "Zoom map out" },
+      { action: "reset", label: `${Math.round(this.mapZoom * 100)}%`, name: "Reset map zoom" },
+      { action: "in", label: "+", name: "Zoom map in" },
+    ]) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.mapZoom = control.action;
+      button.textContent = control.label;
+      button.title = control.name;
+      button.setAttribute("aria-label", control.name);
+      zoomControls.append(button);
+    }
+    map.append(zoomControls);
     this.renderMapDetail();
   }
 
@@ -1020,6 +1425,320 @@ export class HUD {
     const location = REGION_LOCATIONS.find((entry) => entry.id === id);
     this.element<HTMLElement>("map-location-name").textContent = location?.name ?? "Uncharted ground";
     this.element<HTMLElement>("map-location-description").textContent = location?.description ?? "No road has been recorded here. Carry the lantern and mark what it reveals.";
+  }
+
+  private itemTooltip(item: InventoryItem): string {
+    const equipped = item.equipped ? "Equipped" : "Not equipped";
+    return `${item.name} · ${item.category}\n${equipped} · Quantity ${item.quantity}\n${item.description}\n${item.stats.join(" · ")}`;
+  }
+
+  private focusInventoryItem(itemId: string): void {
+    const button = [...this.element<HTMLElement>("inventory-list").querySelectorAll<HTMLButtonElement>("[data-item-id]")]
+      .find((candidate) => candidate.dataset.itemId === itemId);
+    button?.focus({ preventScroll: true });
+    button?.scrollIntoView?.({ block: "nearest" });
+  }
+
+  private focusBestiaryEntry(creatureId: string): void {
+    const button = [...this.element<HTMLElement>("bestiary-list").querySelectorAll<HTMLButtonElement>("[data-creature-id]")]
+      .find((candidate) => candidate.dataset.creatureId === creatureId);
+    button?.focus({ preventScroll: true });
+    button?.scrollIntoView?.({ block: "nearest" });
+  }
+
+  private focusMapMarker(locationId: string): void {
+    const button = [...this.element<HTMLElement>("world-map").querySelectorAll<HTMLButtonElement>("[data-map-location]")]
+      .find((candidate) => candidate.dataset.mapLocation === locationId);
+    button?.focus({ preventScroll: true });
+  }
+
+  private focusSkillNode(skillId: string): void {
+    const button = [...this.element<HTMLElement>("skill-tree").querySelectorAll<HTMLButtonElement>("[data-skill-id]")]
+      .find((candidate) => candidate.dataset.skillId === skillId);
+    button?.focus({ preventScroll: true });
+    button?.scrollIntoView?.({ block: "nearest" });
+  }
+
+  private focusSkillPath(pathId: LanternPathId): void {
+    const button = [...this.element<HTMLElement>("skill-path-picker").querySelectorAll<HTMLButtonElement>("[data-skill-path]")]
+      .find((candidate) => candidate.dataset.skillPath === pathId);
+    button?.focus({ preventScroll: true });
+  }
+
+  private focusEquipmentSlot(slot: EquipmentSlot): void {
+    const button = [...this.element<HTMLElement>("equipment-slots").querySelectorAll<HTMLButtonElement>("[data-equipment-slot]")]
+      .find((candidate) => candidate.dataset.equipmentSlot === slot);
+    button?.focus({ preventScroll: true });
+    button?.scrollIntoView?.({ block: "nearest" });
+  }
+
+  private itemIdForEquipmentSlot(slot: EquipmentSlot): string {
+    if (slot === "mainHand") return "oathblade";
+    if (slot === "offHand") return "buckler";
+    return "gloam-draught";
+  }
+
+  private focusEquipmentSlotOrItem(slot: EquipmentSlot): void {
+    const equipmentPane = this.root.querySelector<HTMLElement>("[data-menu-pane='equipment']");
+    if (equipmentPane && !equipmentPane.hidden) this.focusEquipmentSlot(slot);
+    else this.focusInventoryItem(this.itemIdForEquipmentSlot(slot));
+  }
+
+  private equipmentSlotForItem(itemId: string): EquipmentSlot | null {
+    if (itemId === "oathblade") return "mainHand";
+    if (itemId === "buckler") return "offHand";
+    if (itemId === "gloam-draught") return "quickItem";
+    return null;
+  }
+
+  private equipmentSlotLabel(slot: EquipmentSlot): string {
+    if (slot === "mainHand") return "MAIN HAND";
+    if (slot === "offHand") return "OFF-HAND";
+    return "QUICK ITEM";
+  }
+
+  private isEquipmentEquipped(slot: EquipmentSlot): boolean {
+    if (!this.stats) return false;
+    if (slot === "mainHand") return this.stats.mainHandEquipped;
+    if (slot === "offHand") return this.stats.offHandEquipped;
+    return this.stats.quickItemEquipped;
+  }
+
+  private equipmentTooltip(slot: EquipmentSlot): string {
+    const stats = this.stats;
+    if (!stats) return this.equipmentSlotLabel(slot);
+    if (slot === "mainHand") return `${this.equipmentSlotLabel(slot)} · ${stats.mainHandEquipped ? "EQUIPPED" : "EMPTY"}\nGloam Oathblade · ${stats.mainHandEquipped ? `${stats.attackPower} base attack` : "melee attacks are disabled while empty"}.\nNo alternate weapons are carried in Region 01.`;
+    if (slot === "offHand") return `${this.equipmentSlotLabel(slot)} · ${stats.offHandEquipped ? "EQUIPPED" : "EMPTY"}\nWayfarer's Buckler · guard and timed parry${stats.offHandEquipped ? ` · ${Math.round((1 - stats.guardCostMultiplier) * 100)}% guard efficiency` : " unavailable while empty"}.\nNo alternate shields or armor are carried in Region 01.`;
+    return `${this.equipmentSlotLabel(slot)} · ${stats.quickItemEquipped ? "EQUIPPED" : "EMPTY"}\nGloam Draughts · ${stats.flasks} carried · ${Math.round((56 + stats.vigor) * stats.flaskHealingMultiplier)} vigor restored.\nKeyboard shortcut: ${bindingLabel(this.bindings.quickHeal)}.`;
+  }
+
+  private requestEquipmentToggle(slot: EquipmentSlot): void {
+    const equipped = this.isEquipmentEquipped(slot);
+    if (equipped) {
+      const itemName = slot === "mainHand" ? "Gloam Oathblade" : slot === "offHand" ? "Wayfarer's Buckler" : "Gloam Draught";
+      const consequence = slot === "mainHand" ? "Melee attacks and Cinder Lance will be unavailable until a weapon is re-equipped."
+        : slot === "offHand" ? "Guarding and timed parries will be unavailable until a shield is re-equipped."
+          : "The quick-item key and HUD slot will no longer use Gloam Draughts.";
+      this.openConfirmation(
+        `Unequip ${itemName}?`,
+        `${consequence} You can equip it again from Inventory or Equipment.`,
+        () => this.applyEquipmentChange(slot, false),
+        "UNEQUIP",
+        "KEEP EQUIPPED",
+      );
+      return;
+    }
+    this.applyEquipmentChange(slot, true);
+  }
+
+  private applyEquipmentChange(slot: EquipmentSlot, equipped: boolean): void {
+    const changed = this.onEquipmentChange
+      ? this.onEquipmentChange(slot, equipped)
+      : Boolean(this.stats?.setEquipment(slot, equipped));
+    if (!changed) {
+      this.showToast("That item could not be equipped in this slot.", 1600);
+      return;
+    }
+    if (!this.onEquipmentChange && this.stats) {
+      this.renderInventory();
+      this.renderEquipment();
+      this.renderCharacter();
+      this.renderAbilitySlot();
+    }
+    this.hideContextMenu();
+    this.focusEquipmentSlotOrItem(slot);
+  }
+
+  private handleTooltipPointerOver(event: PointerEvent): void {
+    if (event.pointerType === "touch") return;
+    const source = event.target instanceof HTMLElement ? event.target.closest<HTMLElement>("[data-tooltip]") : null;
+    if (!source || !source.dataset.tooltip) return;
+    this.queueTooltip(source, event.clientX, event.clientY);
+  }
+
+  private handleTooltipPointerMove(event: PointerEvent): void {
+    if (!this.tooltipSource || this.element<HTMLElement>("hover-tooltip").hidden) return;
+    this.tooltipX = event.clientX;
+    this.tooltipY = event.clientY;
+    this.positionTooltip();
+  }
+
+  private handleTooltipPointerOut(event: PointerEvent): void {
+    if (!this.tooltipSource) return;
+    const related = event.relatedTarget;
+    if (related instanceof Node && this.tooltipSource.contains(related)) return;
+    const next = related instanceof HTMLElement ? related.closest<HTMLElement>("[data-tooltip]") : null;
+    if (next?.dataset.tooltip) {
+      this.queueTooltip(next, event.clientX, event.clientY);
+      return;
+    }
+    this.hideTooltip();
+  }
+
+  private handleTooltipFocusIn(event: FocusEvent): void {
+    const source = event.target instanceof HTMLElement ? event.target.closest<HTMLElement>("[data-tooltip]") : null;
+    if (!source?.dataset.tooltip) return;
+    const bounds = source.getBoundingClientRect();
+    this.queueTooltip(source, bounds.left + bounds.width / 2, bounds.top + bounds.height / 2);
+  }
+
+  private handleTooltipFocusOut(event: FocusEvent): void {
+    const related = event.relatedTarget;
+    if (related instanceof Node && this.tooltipSource?.contains(related)) return;
+    this.hideTooltip();
+  }
+
+  private queueTooltip(source: HTMLElement, x: number, y: number): void {
+    window.clearTimeout(this.tooltipTimer);
+    this.tooltipSource = source;
+    this.tooltipX = x;
+    this.tooltipY = y;
+    const tooltip = this.element<HTMLElement>("hover-tooltip");
+    tooltip.hidden = true;
+    this.tooltipTimer = window.setTimeout(() => {
+      if (this.tooltipSource !== source || !source.isConnected) return;
+      tooltip.textContent = source.dataset.tooltip ?? "";
+      tooltip.hidden = !tooltip.textContent;
+      this.positionTooltip();
+    }, 380);
+  }
+
+  private positionTooltip(): void {
+    const tooltip = this.element<HTMLElement>("hover-tooltip");
+    if (tooltip.hidden) return;
+    const bounds = tooltip.getBoundingClientRect();
+    const width = bounds.width || 300;
+    const height = bounds.height || 90;
+    const left = Math.max(8, Math.min(this.tooltipX + 15, window.innerWidth - width - 8));
+    const below = this.tooltipY + 19;
+    const top = below + height <= window.innerHeight - 8 ? below : Math.max(8, this.tooltipY - height - 12);
+    tooltip.style.left = `${left}px`;
+    tooltip.style.top = `${top}px`;
+  }
+
+  private hideTooltip(): void {
+    window.clearTimeout(this.tooltipTimer);
+    this.tooltipSource = null;
+    const tooltip = this.root.querySelector<HTMLElement>("#hover-tooltip");
+    if (tooltip) tooltip.hidden = true;
+  }
+
+  private handleContextMenu(event: MouseEvent): void {
+    const target = event.target instanceof HTMLElement ? event.target : null;
+    const equipmentButton = target?.closest<HTMLElement>("[data-equipment-slot]");
+    const itemButton = equipmentButton ? null : target?.closest<HTMLElement>("[data-item-id]");
+    const skillButton = target?.closest<HTMLElement>("[data-skill-id]");
+    if (!itemButton && !equipmentButton && !skillButton) {
+      this.hideContextMenu();
+      return;
+    }
+    event.preventDefault();
+    const actions: Array<{ label: string; run: () => void }> = [];
+    let focusTarget: HTMLElement | null = null;
+    this.contextItemId = itemButton?.dataset.itemId ?? null;
+    this.contextEquipmentSlot = (equipmentButton?.dataset.equipmentSlot ?? (this.contextItemId ? this.equipmentSlotForItem(this.contextItemId) : null)) as EquipmentSlot | null;
+
+    if (this.contextItemId) {
+      this.selectedItemId = this.contextItemId;
+      this.renderInventory();
+      focusTarget = [...this.element<HTMLElement>("inventory-list").querySelectorAll<HTMLElement>("[data-item-id]")]
+        .find((button) => button.dataset.itemId === this.contextItemId) ?? null;
+      const inspectedItemId = this.contextItemId;
+      actions.push({ label: "Inspect item", run: () => {
+        this.selectedItemId = inspectedItemId ?? this.selectedItemId;
+        this.renderInventory();
+        this.focusInventoryItem(this.selectedItemId);
+      } });
+    } else if (equipmentButton) {
+      focusTarget = equipmentButton;
+      const slot = this.contextEquipmentSlot;
+      actions.push({ label: "Inspect equipment", run: () => {
+        this.setMenuTab("equipment");
+        if (slot) this.focusEquipmentSlot(slot);
+      } });
+    } else if (skillButton) {
+      const skillId = skillButton.dataset.skillId;
+      focusTarget = skillButton;
+      actions.push({ label: "Inspect skill", run: () => {
+        if (skillId) {
+          this.selectedSkillId = skillId;
+          this.renderSkillMenu();
+          this.focusSkillNode(skillId);
+        }
+      } });
+    }
+
+    const slot = this.contextEquipmentSlot;
+    if (slot) {
+      const equipped = this.isEquipmentEquipped(slot);
+      actions.push({ label: equipped ? `Unequip from ${this.equipmentSlotLabel(slot)}` : `Equip to ${this.equipmentSlotLabel(slot)}`, run: () => this.requestEquipmentToggle(slot) });
+    }
+    if (this.contextItemId === "gloam-draught") {
+      actions.push({ label: "Drink Gloam Draught…", run: () => this.confirmFlaskUse() });
+    }
+    this.openContextMenu(actions, event.clientX, event.clientY, focusTarget);
+  }
+
+  private confirmFlaskUse(): void {
+    const stats = this.stats;
+    if (!stats?.quickItemEquipped || stats.flasks <= 0 || stats.health >= stats.maxHealth) {
+      this.showToast("A Gloam Draught cannot be used right now.", 1500);
+      return;
+    }
+    this.openConfirmation(
+      "Drink a Gloam Draught?",
+      "One draught will be consumed to restore vigor. This cannot be undone.",
+      () => {
+        this.onUseFlask?.();
+        this.focusInventoryItem(this.selectedItemId);
+      },
+      "DRINK DRAUGHT",
+      "KEEP IT",
+    );
+  }
+
+  private openContextMenu(actions: Array<{ label: string; run: () => void }>, x: number, y: number, focusTarget: HTMLElement | null): void {
+    const menu = this.element<HTMLElement>("inventory-context-menu");
+    menu.replaceChildren();
+    this.contextReturnFocus = focusTarget;
+    for (const action of actions) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "context-menu-action";
+      button.setAttribute("role", "menuitem");
+      button.textContent = action.label;
+      button.addEventListener("click", () => {
+        this.hideContextMenu(true);
+        action.run();
+      });
+      menu.append(button);
+    }
+    if (actions.length === 0) return;
+    menu.hidden = false;
+    const scale = this.settings.uiScale;
+    const width = (menu.offsetWidth || 180) * scale;
+    const height = (menu.offsetHeight || actions.length * 38) * scale;
+    menu.style.left = `${Math.max(8, Math.min(x, window.innerWidth - width - 8))}px`;
+    menu.style.top = `${Math.max(8, Math.min(y, window.innerHeight - height - 8))}px`;
+    menu.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true });
+  }
+
+  private hideContextMenu(restoreFocus = false): void {
+    const menu = this.root.querySelector<HTMLElement>("#inventory-context-menu");
+    if (menu) {
+      menu.hidden = true;
+      menu.replaceChildren();
+    }
+    const focusTarget = this.contextReturnFocus;
+    this.contextReturnFocus = null;
+    this.contextItemId = null;
+    this.contextEquipmentSlot = null;
+    if (restoreFocus && focusTarget?.isConnected) focusTarget.focus({ preventScroll: true });
+  }
+
+  private dismissContextMenuOutside(event: PointerEvent): void {
+    const menu = this.root.querySelector<HTMLElement>("#inventory-context-menu");
+    if (menu && !menu.hidden && event.target instanceof Node && !menu.contains(event.target)) this.hideContextMenu();
   }
 
   private setBar(id: string, current: number, maximum: number, ariaMaximum = maximum): void {
@@ -1086,9 +1805,18 @@ export class HUD {
     window.removeEventListener("keydown", this.onCaptureKeyBound, true);
   }
 
-  private openConfirmation(title: string, message: string, onAccept: () => void): void {
+  private openConfirmation(
+    title: string,
+    message: string,
+    onAccept: () => void,
+    acceptLabel = "KINDLE ANEW",
+    cancelLabel = "KEEP THIS JOURNEY",
+  ): void {
     this.element<HTMLElement>("confirm-title").textContent = title;
     this.element<HTMLElement>("confirm-message").textContent = message;
+    this.element<HTMLButtonElement>("confirm-accept").textContent = acceptLabel;
+    this.element<HTMLButtonElement>("confirm-cancel").textContent = cancelLabel;
+    this.confirmationTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     this.confirmAction = onAccept;
     this.element<HTMLElement>("confirm-dialog").hidden = false;
     this.element<HTMLButtonElement>("confirm-cancel").focus({ preventScroll: true });
@@ -1098,13 +1826,16 @@ export class HUD {
 
   private acceptConfirmation(): void {
     const action = this.confirmAction;
-    this.closeConfirmation();
+    this.closeConfirmation(false);
     action?.();
   }
 
-  private closeConfirmation(): void {
+  private closeConfirmation(restoreFocus = true): void {
     this.confirmAction = null;
     this.element<HTMLElement>("confirm-dialog").hidden = true;
+    const trigger = this.confirmationTrigger;
+    this.confirmationTrigger = null;
+    if (restoreFocus && trigger?.isConnected && !trigger.hasAttribute("disabled")) trigger.focus({ preventScroll: true });
   }
 
   private textElement<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text: string): HTMLElementTagNameMap[K] {
@@ -1119,6 +1850,11 @@ export class HUD {
     row.className = "derived-row";
     row.append(this.textElement("span", "", label), this.textElement("strong", "", value));
     return row;
+  }
+
+  private focusGameplayCanvas(): void {
+    if (!this.root.classList.contains("is-gameplay")) return;
+    this.root.querySelector<HTMLCanvasElement>("#game-canvas")?.focus({ preventScroll: true });
   }
 
   private element<T extends HTMLElement>(id: string): T {

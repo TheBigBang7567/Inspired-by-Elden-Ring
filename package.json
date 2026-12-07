@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "Lantern Vale — a playable Babylon.js dark-fantasy action RPG slice.",
+  "description": "Lantern Vale — a PC-first Babylon.js dark-fantasy action RPG slice.",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "build": "npm run typecheck && vite build",

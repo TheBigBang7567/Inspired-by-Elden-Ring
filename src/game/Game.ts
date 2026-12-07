@@ -7,7 +7,7 @@ import { Scene } from "@babylonjs/core/scene";
 import { HemisphericLight } from "@babylonjs/core/Lights/hemisphericLight";
 import { DirectionalLight } from "@babylonjs/core/Lights/directionalLight";
 import { ShadowGenerator } from "@babylonjs/core/Lights/Shadows/shadowGenerator";
-import "@babylonjs/core/Physics/v2/physicsEngineComponent";
+import "@babylonjs/core/Physics/physicsEngineComponent";
 import { HavokPlugin } from "@babylonjs/core/Physics/v2/Plugins/havokPlugin";
 import { AssetManager, type AssetKey } from "./core/AssetManager";
 import { InputManager, type InputFrame } from "./core/InputManager";
@@ -19,9 +19,10 @@ import type { WolfAttackEvent } from "./enemies/ValeWolf";
 import { ThirdPersonCamera, type CameraTarget } from "./camera/ThirdPersonCamera";
 import { LanternSystem } from "./lantern/LanternSystem";
 import { PlayerController } from "./player/PlayerController";
-import { PlayerStats } from "./progression/PlayerStats";
+import { PlayerStats, type EquipmentSlot } from "./progression/PlayerStats";
 import { canEquipSkill, skillById, unlockSkill } from "./progression/LanternSkillPaths";
 import type { GameSettings } from "./ui/GameSettings";
+import { getDesktopBridge } from "./platform/DesktopBridge";
 import { SaveManager } from "./progression/SaveManager";
 import { isInsideAttackVolume } from "./systems/CombatMath";
 import { HUD } from "./ui/HUD";
@@ -82,6 +83,20 @@ export class LanternValeGame {
   private abilityCooldownTimer = 0;
   private wardUiTimer = 0;
   private loadingProgress = 0;
+  private awaitingPointerCaptureClick = true;
+  private readonly onCanvasPointerDownBound = (event: PointerEvent): void => this.handleCanvasPointerDown(event);
+  private readonly onPointerLockChangeBound = (): void => {
+    this.awaitingPointerCaptureClick = document.pointerLockElement !== this.canvas;
+    this.updateMouseCaptureHint();
+  };
+  private readonly onPointerLockErrorBound = (): void => {
+    this.awaitingPointerCaptureClick = true;
+    this.updateMouseCaptureHint();
+  };
+
+  private get root(): HTMLElement {
+    return this.canvas.closest<HTMLElement>("#game-root") ?? this.canvas.parentElement ?? document.body;
+  }
 
   private constructor(
     readonly canvas: HTMLCanvasElement,
@@ -92,6 +107,10 @@ export class LanternValeGame {
     this.engine = engine;
     this.scene = scene;
     this.input = new InputManager(canvas);
+    this.input.setUiMode(true);
+    this.canvas.addEventListener("pointerdown", this.onCanvasPointerDownBound);
+    document.addEventListener("pointerlockchange", this.onPointerLockChangeBound);
+    document.addEventListener("pointerlockerror", this.onPointerLockErrorBound);
 
     this.scene.clearColor = new Color4(0.045, 0.056, 0.054, 1);
     this.menuCamera = new FreeCamera("Vale · menu camera", new Vector3(0, 4, -8), this.scene);
@@ -129,8 +148,9 @@ export class LanternValeGame {
     this.hud.onToggleNotes = () => this.toggleNotes();
     this.hud.onUnlockSkill = (skillId) => this.unlockLanternSkill(skillId);
     this.hud.onEquipAbility = (skillId) => this.equipLanternAbility(skillId);
+    this.hud.onEquipmentChange = (slot, equipped) => this.setEquipment(slot, equipped);
     this.hud.onUseAbility = () => this.useEquippedAbility();
-    this.hud.onSettingsChange = (settings) => this.applySettings(settings);
+    this.hud.onSettingsChange = (settings, changedKey) => this.applySettings(settings, changedKey ?? null);
     this.hud.onRebind = (action, code) => this.input.setBinding(action, code);
     this.hud.onResetBindings = () => this.input.resetBindings();
     this.hud.onEndingReturn = () => this.returnFromEnding();
@@ -161,6 +181,9 @@ export class LanternValeGame {
     if (this.disposed) return;
     this.disposed = true;
     this.input.dispose();
+    this.canvas.removeEventListener("pointerdown", this.onCanvasPointerDownBound);
+    document.removeEventListener("pointerlockchange", this.onPointerLockChangeBound);
+    document.removeEventListener("pointerlockerror", this.onPointerLockErrorBound);
     this.hud.dispose();
     this.menuCamera?.dispose();
     this.menuCamera = null;
@@ -249,7 +272,7 @@ export class LanternValeGame {
     this.camera = new ThirdPersonCamera(this.scene, this.canvas, this.player.feetPosition);
     this.menuCamera?.dispose();
     this.menuCamera = null;
-    this.applySettings(this.hud.settings);
+    this.applySettings(this.hud.settings, null);
 
     this.boss = new MinokawaBoss({
       scene: this.scene,
@@ -343,7 +366,7 @@ export class LanternValeGame {
     this.abilityCooldownTimer = Math.max(0, this.abilityCooldownTimer - dt);
     this.wardUiTimer = Math.max(0, this.wardUiTimer - dt);
 
-    this.camera.update(this.player.feetPosition, input.mouseDeltaX, input.mouseDeltaY, dt);
+    this.camera.update(this.player.feetPosition, input.mouseDeltaX, input.mouseDeltaY, input.cameraDeltaX, input.cameraDeltaY, dt);
     this.updateTargetInput(input);
     this.player.update(input, this.camera.yaw, dt);
     this.faceLockedTarget();
@@ -424,12 +447,34 @@ export class LanternValeGame {
     this.start();
   }
 
-  private applySettings(settings: Readonly<GameSettings>): void {
+  private applySettings(settings: Readonly<GameSettings>, changedKey: keyof GameSettings | null = null): void {
     const renderScale = settings.renderScale;
     const hardwareScale = Math.min(1.8, Math.max(1, window.devicePixelRatio / (1.35 * renderScale)));
     this.engine.setHardwareScalingLevel(hardwareScale);
     this.engine.resize();
-    this.camera?.setSensitivity(settings.cameraSensitivity);
+    this.camera?.setSensitivities(settings.mouseSensitivity, settings.cameraSensitivity);
+    this.root.style.setProperty("--ui-scale", String(settings.uiScale));
+    const desktop = getDesktopBridge();
+    if (desktop) {
+      if (changedKey === null || changedKey === "displayResolution") {
+        void desktop.setDisplayResolution(settings.displayResolution).catch(() => this.hud.showToast("That display resolution could not be applied; the previous size remains active."));
+      }
+      if (changedKey === null || changedKey === "displayMode") {
+        void desktop.setDisplayMode(settings.displayMode).catch(() => this.hud.showToast("That display mode could not be applied; the window remains in its previous mode."));
+      }
+    } else if (changedKey === "displayMode" && settings.displayMode === "borderless" && !document.fullscreenElement) {
+      void this.root.requestFullscreen().catch(() => {
+        this.hud.showToast("Fullscreen is not available in this browser context.");
+        this.hud.syncBrowserDisplayMode();
+      });
+    } else if (changedKey === "displayMode" && settings.displayMode === "windowed" && document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => {
+        this.hud.showToast("Fullscreen could not be closed from this browser context.");
+        this.hud.syncBrowserDisplayMode();
+      });
+    }
+    if (settings.mouseLookMode === "drag") this.releasePointerLock();
+    this.updateMouseCaptureHint();
     if (settings.graphicsQuality === "low") {
       this.shadowGenerator.useBlurExponentialShadowMap = false;
       this.shadowGenerator.useExponentialShadowMap = true;
@@ -463,6 +508,16 @@ export class LanternValeGame {
     this.persistProgress();
   }
 
+  private setEquipment(slot: EquipmentSlot, equipped: boolean): boolean {
+    if (!this.stats.setEquipment(slot, equipped)) return false;
+    this.player?.syncEquipmentVisuals();
+    this.refreshHud();
+    this.persistProgress();
+    const itemName = slot === "mainHand" ? "Gloam Oathblade" : slot === "offHand" ? "Wayfarer's Buckler" : "Gloam Draught";
+    this.hud.showToast(equipped ? `${itemName} equipped.` : `${itemName} removed from its slot.`, 1500);
+    return true;
+  }
+
   private useEquippedAbility(): void {
     if (!this.gameStarted || this.paused || this.notesOpen || this.endingModal || !this.player.isAlive) return;
     const skill = skillById(this.stats.equippedAbilityId ?? "");
@@ -475,6 +530,10 @@ export class LanternValeGame {
       return;
     }
     if (skill.id === "cinder-lance") {
+      if (!this.stats.mainHandEquipped) {
+        this.hud.showToast("Cinder Lance needs the Gloam Oathblade in your main hand.");
+        return;
+      }
       if (!this.stats.spendLantern(14)) {
         this.hud.showToast("Cinder Lance needs 14 lantern charge.");
         return;
@@ -551,6 +610,7 @@ export class LanternValeGame {
   private start(): void {
     if (this.gameStarted || this.initializationPromise || this.disposed) return;
     this.hud.setLoadingActive(true);
+    this.input.setUiMode(true);
     this.input.setEnabled(false);
     const initialization = this.initialize();
     this.initializationPromise = initialization;
@@ -577,12 +637,16 @@ export class LanternValeGame {
     this.hud.closeNotes();
     this.hud.setInteraction(null);
     this.input.setEnabled(true);
+    this.input.setUiMode(false);
     this.player.setInputEnabled(true);
     this.canvas.focus({ preventScroll: true });
     this.requestPointerLock();
+    this.updateMouseCaptureHint();
     this.hud.showToast("The Vale is open. Follow the old road; the lantern remembers what was lost.", 3200);
     if (this.bossDefeated) {
       this.endingModal = true;
+      this.input.setUiMode(true);
+      this.releasePointerLock();
       this.hud.showEnding();
     }
   }
@@ -591,24 +655,33 @@ export class LanternValeGame {
     if (!this.gameStarted || this.endingModal) return;
     this.paused = !this.paused;
     if (this.paused) {
+      this.input.setUiMode(true);
       this.player.setInputEnabled(false);
       this.hud.showPause();
       this.hud.setInteraction(null);
       this.releasePointerLock();
     } else {
+      this.input.setUiMode(false);
       this.player.setInputEnabled(true);
       this.hud.hidePause();
+      this.canvas.focus({ preventScroll: true });
       this.input.clearMouseDeltas();
       this.requestPointerLock();
     }
+    this.updateMouseCaptureHint();
   }
 
   private resume(): void {
     if (!this.paused) return;
     this.paused = false;
+    this.input.setUiMode(this.notesOpen || this.endingModal);
     this.player.setInputEnabled(!this.notesOpen);
     this.hud.hidePause();
-    if (!this.notesOpen) this.requestPointerLock();
+    if (!this.notesOpen) {
+      this.canvas.focus({ preventScroll: true });
+      this.requestPointerLock();
+    }
+    this.updateMouseCaptureHint();
   }
 
   private toggleNotes(): void {
@@ -618,6 +691,7 @@ export class LanternValeGame {
       return;
     }
     this.notesOpen = true;
+    this.input.setUiMode(true);
     this.player.setInputEnabled(false);
     this.hud.openNotes();
     if (this.paused) this.hud.hidePause();
@@ -630,17 +704,27 @@ export class LanternValeGame {
     if (!this.notesOpen) return;
     this.notesOpen = false;
     this.hud.closeNotes();
+    this.input.setUiMode(this.paused || this.endingModal);
     this.player.setInputEnabled(!this.paused);
     if (this.paused) this.hud.showPause();
-    else this.requestPointerLock();
+    else {
+      this.canvas.focus({ preventScroll: true });
+      this.requestPointerLock();
+    }
     this.input.clearMouseDeltas();
+    this.updateMouseCaptureHint();
   }
 
   private returnFromEnding(): void {
     this.endingModal = false;
     this.hud.hideEnding();
+    this.input.setUiMode(this.paused || this.notesOpen);
     this.player.setInputEnabled(!this.paused && !this.notesOpen);
-    if (!this.paused && !this.notesOpen) this.requestPointerLock();
+    if (!this.paused && !this.notesOpen) {
+      this.canvas.focus({ preventScroll: true });
+      this.requestPointerLock();
+    }
+    this.updateMouseCaptureHint();
     this.hud.showToast("The roost is quiet. The vale remains yours to walk.", 2600);
   }
 
@@ -656,6 +740,10 @@ export class LanternValeGame {
   private useFlask(fromMenu = false): void {
     if (!this.gameStarted || this.paused && !fromMenu || this.notesOpen && !fromMenu || this.endingModal) return;
     if (!this.player.isAlive) return;
+    if (!this.stats.quickItemEquipped) {
+      this.hud.showToast("Equip a Gloam Draught in the quick item slot first.", 1500);
+      return;
+    }
     if (!this.stats.useFlask()) {
       this.hud.showToast(this.stats.flasks <= 0 ? "No Gloam Draughts remain." : "Your vigor is already whole.", 1500);
       return;
@@ -770,7 +858,8 @@ export class LanternValeGame {
       if (!isInsideAttackVolume(origin, forward, enemy.targetPosition, attack)) continue;
       attack.hitIds.add(enemy.id);
       const result = enemy.takeDamage(attack.damage, heavy, this.stats.poiseDamageMultiplier);
-      this.hud.showCombatFeedback(result.died ? "Hunter felled" : `${Math.round(result.damage)} · ${enemy.name}`);
+      if (result.died) this.hud.showCombatFeedback("Hunter felled");
+      else this.hud.showCombatFeedback(`${Math.round(result.damage)} · ${enemy.name}`, { damageNumber: true });
       if (result.staggered) this.hud.showToast(`${enemy.name} staggers.`, 950);
     }
 
@@ -779,7 +868,7 @@ export class LanternValeGame {
       attack.hitIds.add(BOSS_TARGET_ID);
       const result = this.boss.takeDamage(attack.damage, heavy, this.stats.poiseDamageMultiplier);
       if (result.hit) {
-        this.hud.showCombatFeedback(`${result.damage} · MINOKAWA`);
+        this.hud.showCombatFeedback(`${result.damage} · MINOKAWA`, { damageNumber: true });
         if (result.defeated) this.onBossDefeated();
       } else {
         this.hud.showCombatFeedback(this.boss.vulnerable ? "The heart turns away" : "Iron feathers ring");
@@ -811,6 +900,7 @@ export class LanternValeGame {
       this.hud.showCombatFeedback("Guard holds");
     } else if (result.damage > 0) {
       this.hud.showToast(`Claws find you · ${Math.round(result.damage)} damage`, 1150);
+      this.hud.showDamageNumber(result.damage);
     }
   }
 
@@ -830,6 +920,7 @@ export class LanternValeGame {
       this.hud.showCombatFeedback("Guard holds the impact");
     } else if (result.damage > 0) {
       this.hud.showToast(`${event.type === "swoop" ? "The swoop" : "The talons"} strike · ${Math.round(result.damage)} damage`, 1400);
+      this.hud.showDamageNumber(result.damage);
     }
   }
 
@@ -887,7 +978,9 @@ export class LanternValeGame {
     this.hud.showBoss({ visible: false, health: 0, maxHealth: this.boss.maxHealth, poise: 0, maxPoise: this.boss.maxPoise, phase: "FALLEN" });
     this.hud.showEnding();
     this.endingModal = true;
+    this.input.setUiMode(true);
     this.player.setInputEnabled(false);
+    this.releasePointerLock();
     this.hud.showToast("FEATHER OF THE DROWNED SUN · 240 ESSENCE", 3000);
     this.refreshHud();
     this.persistProgress();
@@ -1002,17 +1095,40 @@ export class LanternValeGame {
   }
 
   private requestPointerLock(): void {
-    if (document.pointerLockElement === this.canvas) return;
+    if (this.hud.settings.mouseLookMode !== "pointer-lock"
+      || !this.gameStarted || this.paused || this.notesOpen || this.endingModal
+      || document.pointerLockElement === this.canvas) return;
     try {
       const lockRequest = this.canvas.requestPointerLock();
-      void lockRequest?.catch(() => undefined);
+      void lockRequest?.catch(() => this.onPointerLockErrorBound());
     } catch {
-      // Drag-to-look remains available when pointer lock is unavailable.
+      this.onPointerLockErrorBound();
     }
+  }
+
+  private handleCanvasPointerDown(event: PointerEvent): void {
+    if (event.button !== 0 || this.hud.settings.mouseLookMode !== "pointer-lock") return;
+    if (document.pointerLockElement !== this.canvas && this.awaitingPointerCaptureClick) {
+      this.input.suppressPrimaryClick();
+      this.awaitingPointerCaptureClick = false;
+    }
+    this.requestPointerLock();
+  }
+
+  private updateMouseCaptureHint(): void {
+    const gameplayActive = this.gameStarted && !this.paused && !this.notesOpen && !this.endingModal;
+    const pointerLocked = document.pointerLockElement === this.canvas;
+    const root = this.canvas.closest<HTMLElement>("#game-root");
+    root?.classList.toggle("is-gameplay", gameplayActive);
+    root?.classList.toggle("is-pointer-locked", pointerLocked);
+    const shouldShow = gameplayActive && this.hud.settings.mouseLookMode === "pointer-lock" && !pointerLocked;
+    this.hud.setMouseCaptureHint(shouldShow);
   }
 
   private releasePointerLock(): void {
     if (document.pointerLockElement === this.canvas) document.exitPointerLock();
+    this.awaitingPointerCaptureClick = true;
+    this.updateMouseCaptureHint();
   }
 
   private isBossInRange(position: Vector3, distance: number): boolean {
