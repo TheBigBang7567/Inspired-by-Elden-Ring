@@ -1,4 +1,5 @@
 import { consumeResource, regenerateResource } from "../systems/CombatMath";
+import { LANTERN_SKILLS } from "./LanternSkillPaths";
 
 export type AttributeName = "vigor" | "endurance" | "attunement";
 
@@ -15,6 +16,9 @@ export interface PlayerStatsSnapshot {
   shards: number;
   emberThreads: number;
   flasks: number;
+  lanternSkillPoints: number;
+  unlockedSkills: string[];
+  equippedAbilityId: string | null;
 }
 
 export class PlayerStats {
@@ -30,6 +34,10 @@ export class PlayerStats {
   shards = 0;
   emberThreads = 0;
   flasks = 3;
+  lanternSkillPoints = 0;
+  unlockedSkills: string[] = [];
+  equippedAbilityId: string | null = null;
+  private protectiveWardSeconds = 0;
 
   get maxHealth(): number {
     return 72 + this.vigor * 4;
@@ -44,7 +52,48 @@ export class PlayerStats {
   }
 
   get attackPower(): number {
-    return 17 + Math.floor(this.strength * 0.42) + this.emberThreads * 2;
+    const base = 17 + Math.floor(this.strength * 0.42) + this.emberThreads * 2;
+    return Math.round(base * (this.hasSkill("ember-edge") ? 1.12 : 1));
+  }
+
+  get poiseDamageMultiplier(): number {
+    return this.hasSkill("breaker-song") ? 1.35 : 1;
+  }
+
+  get counterattackMultiplier(): number {
+    return this.hasSkill("ash-reprisal") ? 1.4 : 1;
+  }
+
+  get guardCostMultiplier(): number {
+    return this.hasSkill("steadfast-braid") ? 0.75 : 1;
+  }
+
+  get damageReduction(): number {
+    return Math.min(0.6, (this.hasSkill("iron-petals") ? 0.1 : 0) + (this.protectiveWardSeconds > 0 ? 0.35 : 0));
+  }
+
+  get staminaRegenerationMultiplier(): number {
+    return this.hasSkill("quiet-pulse") ? 1.18 : 1;
+  }
+
+  get discoveryRangeMultiplier(): number {
+    return this.hasSkill("far-sight") ? 1.3 : 1;
+  }
+
+  get lanternPulseCostMultiplier(): number {
+    return this.hasSkill("mothlight") ? 0.75 : 1;
+  }
+
+  get lanternDrainMultiplier(): number {
+    return this.hasSkill("mothlight") ? 0.8 : 1;
+  }
+
+  get flaskHealingMultiplier(): number {
+    return this.hasSkill("thread-keeper") ? 1.25 : 1;
+  }
+
+  get isProtectiveWardActive(): boolean {
+    return this.protectiveWardSeconds > 0;
   }
 
   get nextLevelCost(): number {
@@ -53,6 +102,35 @@ export class PlayerStats {
 
   get isAlive(): boolean {
     return this.health > 0;
+  }
+
+  hasSkill(skillId: string): boolean {
+    return this.unlockedSkills.includes(skillId);
+  }
+
+  addLanternSkillPoints(amount: number): void {
+    this.lanternSkillPoints = Math.min(999, this.lanternSkillPoints + Math.max(0, Math.floor(amount)));
+  }
+
+  unlockLanternSkill(skillId: string, cost: number): boolean {
+    if (this.hasSkill(skillId) || this.lanternSkillPoints < cost || cost < 1) return false;
+    this.lanternSkillPoints -= cost;
+    this.unlockedSkills = [...this.unlockedSkills, skillId];
+    return true;
+  }
+
+  equipAbility(skillId: string | null): boolean {
+    if (skillId !== null && !this.hasSkill(skillId)) return false;
+    this.equippedAbilityId = skillId;
+    return true;
+  }
+
+  activateProtectiveWard(durationSeconds: number): void {
+    this.protectiveWardSeconds = Math.max(this.protectiveWardSeconds, Math.max(0, durationSeconds));
+  }
+
+  update(deltaSeconds: number): void {
+    this.protectiveWardSeconds = Math.max(0, this.protectiveWardSeconds - Math.max(0, deltaSeconds));
   }
 
   takeDamage(amount: number): number {
@@ -75,7 +153,7 @@ export class PlayerStats {
   }
 
   restoreStamina(rate: number, deltaSeconds: number): void {
-    this.stamina = regenerateResource(this.stamina, this.maxStamina, rate, deltaSeconds);
+    this.stamina = regenerateResource(this.stamina, this.maxStamina, rate * this.staminaRegenerationMultiplier, deltaSeconds);
   }
 
   spendLantern(amount: number): boolean {
@@ -108,7 +186,7 @@ export class PlayerStats {
   useFlask(): boolean {
     if (this.flasks <= 0 || this.health >= this.maxHealth) return false;
     this.flasks -= 1;
-    this.restoreHealth(56 + this.vigor);
+    this.restoreHealth((56 + this.vigor) * this.flaskHealingMultiplier);
     return true;
   }
 
@@ -117,6 +195,7 @@ export class PlayerStats {
     this.stamina = this.maxStamina;
     this.lantern = this.maxLantern;
     this.flasks = Math.max(this.flasks, 3);
+    this.protectiveWardSeconds = 0;
   }
 
   toJSON(): PlayerStatsSnapshot {
@@ -133,6 +212,9 @@ export class PlayerStats {
       shards: this.shards,
       emberThreads: this.emberThreads,
       flasks: this.flasks,
+      lanternSkillPoints: this.lanternSkillPoints,
+      unlockedSkills: [...this.unlockedSkills],
+      equippedAbilityId: this.equippedAbilityId,
     };
   }
 
@@ -149,6 +231,18 @@ export class PlayerStats {
     this.shards = boundedInt(value.shards, 0, 999, 0);
     this.emberThreads = boundedInt(value.emberThreads, 0, 999, 0);
     this.flasks = boundedInt(value.flasks, 0, 99, 3);
+    this.lanternSkillPoints = boundedInt(value.lanternSkillPoints, 0, 999, 0);
+    const requested = Array.isArray(value.unlockedSkills) ? value.unlockedSkills : [];
+    const unlocked = new Set<string>();
+    for (const skillId of requested) {
+      if (typeof skillId !== "string" || skillId.length > 64) continue;
+      const skill = LANTERN_SKILLS.find((entry) => entry.id === skillId);
+      if (skill && skill.requires.every((requiredId) => unlocked.has(requiredId))) unlocked.add(skillId);
+    }
+    this.unlockedSkills = [...unlocked];
+    this.equippedAbilityId = typeof value.equippedAbilityId === "string" && this.unlockedSkills.includes(value.equippedAbilityId)
+      ? value.equippedAbilityId
+      : null;
   }
 }
 

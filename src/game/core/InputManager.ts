@@ -1,3 +1,35 @@
+export type InputAction =
+  | "moveForward" | "moveBack" | "moveLeft" | "moveRight" | "sprint"
+  | "jump" | "dodge" | "light" | "heavy" | "guard" | "parry" | "interact"
+  | "lanternToggle" | "lanternPulse" | "lockOn" | "targetPrevious" | "targetNext"
+  | "quickHeal" | "notes" | "pause" | "ability";
+
+export type InputBindings = Record<InputAction, string>;
+
+export const DEFAULT_INPUT_BINDINGS: Readonly<InputBindings> = {
+  moveForward: "KeyW",
+  moveBack: "KeyS",
+  moveLeft: "KeyA",
+  moveRight: "KeyD",
+  sprint: "ShiftLeft",
+  jump: "KeyC",
+  dodge: "Space",
+  light: "KeyJ",
+  heavy: "KeyH",
+  guard: "KeyG",
+  parry: "KeyF",
+  interact: "KeyE",
+  lanternToggle: "KeyL",
+  lanternPulse: "KeyQ",
+  lockOn: "Tab",
+  targetPrevious: "KeyZ",
+  targetNext: "KeyX",
+  quickHeal: "KeyR",
+  notes: "KeyM",
+  pause: "Escape",
+  ability: "KeyV",
+};
+
 export interface InputFrame {
   readonly moveX: number;
   readonly moveZ: number;
@@ -20,30 +52,24 @@ export interface InputFrame {
   readonly quickHealPressed: boolean;
   readonly notesPressed: boolean;
   readonly pausePressed: boolean;
+  readonly abilityPressed: boolean;
 }
+
+const BINDINGS_KEY = "lantern-vale.bindings.v1";
+const DEAD_ZONE = 0.18;
 
 export class InputManager {
   private readonly keys = new Set<string>();
+  private readonly edges = new Set<InputAction>();
+  private bindings: InputBindings = loadBindings();
   private enabled = false;
   private rightMouseDown = false;
   private leftMouseDown = false;
   private dragging = false;
   private mouseDeltaX = 0;
   private mouseDeltaY = 0;
-  private jumpPressed = false;
-  private dodgePressed = false;
-  private lightPressed = false;
-  private heavyReleased = false;
-  private parryPressed = false;
-  private interactPressed = false;
-  private lanternTogglePressed = false;
-  private lanternPulsePressed = false;
-  private lockOnPressed = false;
-  private targetPreviousPressed = false;
-  private targetNextPressed = false;
-  private quickHealPressed = false;
-  private notesPressed = false;
-  private pausePressed = false;
+  private heavyWasHeld = false;
+  private readonly gamepadButtons = new Set<number>();
   private readonly onKeyDownBound = (event: KeyboardEvent): void => this.onKeyDown(event);
   private readonly onKeyUpBound = (event: KeyboardEvent): void => this.onKeyUp(event);
   private readonly onPointerDownBound = (event: PointerEvent): void => this.onPointerDown(event);
@@ -68,33 +94,68 @@ export class InputManager {
     if (!enabled) this.clearHeldInputs();
   }
 
+  getBindings(): Readonly<InputBindings> {
+    return { ...this.bindings };
+  }
+
+  setBinding(action: InputAction, code: string): boolean {
+    if (!code || code.startsWith("Mouse") || code === "Unidentified") return false;
+    const duplicate = (Object.keys(this.bindings) as InputAction[]).some((key) => key !== action && this.bindings[key] === code);
+    if (duplicate) return false;
+    this.bindings = { ...this.bindings, [action]: code };
+    try {
+      localStorage.setItem(BINDINGS_KEY, JSON.stringify(this.bindings));
+    } catch {
+      // Bindings remain active for the current session when storage is unavailable.
+    }
+    return true;
+  }
+
+  resetBindings(): void {
+    this.bindings = { ...DEFAULT_INPUT_BINDINGS };
+    try {
+      localStorage.setItem(BINDINGS_KEY, JSON.stringify(this.bindings));
+    } catch {
+      // Keep the defaults in memory.
+    }
+  }
+
   readFrame(): InputFrame {
-    const moveX = Number(this.keys.has("KeyD")) - Number(this.keys.has("KeyA"));
-    const moveZ = Number(this.keys.has("KeyW")) - Number(this.keys.has("KeyS"));
+    const pad = this.readGamepad();
+    const pressed = (action: InputAction, button?: number): boolean => this.edges.has(action) || (button !== undefined && pad.justPressed.has(button));
+    const moveX = clamp(Number(this.keys.has(this.bindings.moveRight)) - Number(this.keys.has(this.bindings.moveLeft)) + pad.axisX);
+    const moveZ = clamp(Number(this.keys.has(this.bindings.moveForward)) - Number(this.keys.has(this.bindings.moveBack)) - pad.axisY);
+    const heavyHeld = this.keys.has(this.bindings.heavy) || pad.held.has(7);
+    const heavyReleased = this.heavyWasHeld && !heavyHeld;
+    this.heavyWasHeld = heavyHeld;
+
     const frame: InputFrame = {
       moveX,
       moveZ,
-      sprint: this.keys.has("ShiftLeft") || this.keys.has("ShiftRight"),
-      guard: this.rightMouseDown || this.keys.has("KeyG"),
-      heavyHeld: this.keys.has("KeyH"),
-      mouseDeltaX: this.mouseDeltaX,
-      mouseDeltaY: this.mouseDeltaY,
-      jumpPressed: this.jumpPressed,
-      dodgePressed: this.dodgePressed,
-      lightPressed: this.lightPressed,
-      heavyReleased: this.heavyReleased,
-      parryPressed: this.parryPressed,
-      interactPressed: this.interactPressed,
-      lanternTogglePressed: this.lanternTogglePressed,
-      lanternPulsePressed: this.lanternPulsePressed,
-      lockOnPressed: this.lockOnPressed,
-      targetPreviousPressed: this.targetPreviousPressed,
-      targetNextPressed: this.targetNextPressed,
-      quickHealPressed: this.quickHealPressed,
-      notesPressed: this.notesPressed,
-      pausePressed: this.pausePressed,
+      sprint: this.keys.has(this.bindings.sprint) || pad.held.has(10),
+      guard: this.rightMouseDown || this.keys.has(this.bindings.guard) || pad.held.has(4),
+      heavyHeld,
+      mouseDeltaX: this.mouseDeltaX + pad.lookX,
+      mouseDeltaY: this.mouseDeltaY + pad.lookY,
+      jumpPressed: pressed("jump", 0),
+      dodgePressed: pressed("dodge", 1),
+      lightPressed: this.leftMouseDown && !this.edges.has("light") ? false : pressed("light", 5),
+      heavyReleased,
+      parryPressed: pressed("parry", 6),
+      interactPressed: pressed("interact", 2),
+      lanternTogglePressed: pressed("lanternToggle", 16),
+      lanternPulsePressed: pressed("lanternPulse", 3),
+      lockOnPressed: pressed("lockOn", 11),
+      targetPreviousPressed: pressed("targetPrevious", 14),
+      targetNextPressed: pressed("targetNext", 15),
+      quickHealPressed: pressed("quickHeal", 12),
+      notesPressed: pressed("notes", 8),
+      pausePressed: pressed("pause", 9),
+      abilityPressed: pressed("ability", 13),
     };
-    this.resetFrameEdges();
+    this.edges.clear();
+    this.mouseDeltaX = 0;
+    this.mouseDeltaY = 0;
     return frame;
   }
 
@@ -119,36 +180,22 @@ export class InputManager {
     const isFreshPress = !this.keys.has(event.code);
     this.keys.add(event.code);
     if (!isFreshPress) return;
-
-    switch (event.code) {
-      case "Space": this.dodgePressed = true; break;
-      case "KeyC": this.jumpPressed = true; break;
-      case "KeyJ": this.lightPressed = true; break;
-      case "KeyF": this.parryPressed = true; break;
-      case "KeyE": this.interactPressed = true; break;
-      case "KeyL": this.lanternTogglePressed = true; break;
-      case "KeyQ": this.lanternPulsePressed = true; break;
-      case "Tab": this.lockOnPressed = true; break;
-      case "KeyZ": this.targetPreviousPressed = true; break;
-      case "KeyX": this.targetNextPressed = true; break;
-      case "KeyR": this.quickHealPressed = true; break;
-      case "KeyM": this.notesPressed = true; break;
-      case "Escape": this.pausePressed = true; break;
-      default: break;
+    for (const action of Object.keys(this.bindings) as InputAction[]) {
+      if (this.bindings[action] === event.code && action !== "moveForward" && action !== "moveBack" && action !== "moveLeft" && action !== "moveRight" && action !== "sprint" && action !== "heavy" && action !== "guard") {
+        this.edges.add(action);
+      }
     }
   }
 
   private onKeyUp(event: KeyboardEvent): void {
-    if (!this.enabled) return;
-    const wasDown = this.keys.delete(event.code);
-    if (event.code === "KeyH" && wasDown) this.heavyReleased = true;
+    this.keys.delete(event.code);
   }
 
   private onPointerDown(event: PointerEvent): void {
     if (!this.enabled) return;
     if (event.button === 0) {
       this.leftMouseDown = true;
-      this.lightPressed = true;
+      this.edges.add("light");
       this.dragging = true;
     } else if (event.button === 2) {
       this.rightMouseDown = true;
@@ -173,29 +220,58 @@ export class InputManager {
 
   private clearHeldInputs(): void {
     this.keys.clear();
+    this.edges.clear();
     this.rightMouseDown = false;
     this.leftMouseDown = false;
     this.dragging = false;
+    this.heavyWasHeld = false;
+    this.gamepadButtons.clear();
     this.clearMouseDeltas();
-    this.resetFrameEdges();
   }
 
-  private resetFrameEdges(): void {
-    this.jumpPressed = false;
-    this.dodgePressed = false;
-    this.lightPressed = false;
-    this.heavyReleased = false;
-    this.parryPressed = false;
-    this.interactPressed = false;
-    this.lanternTogglePressed = false;
-    this.lanternPulsePressed = false;
-    this.lockOnPressed = false;
-    this.targetPreviousPressed = false;
-    this.targetNextPressed = false;
-    this.quickHealPressed = false;
-    this.notesPressed = false;
-    this.pausePressed = false;
-    this.mouseDeltaX = 0;
-    this.mouseDeltaY = 0;
+  private readGamepad(): { held: Set<number>; justPressed: Set<number>; axisX: number; axisY: number; lookX: number; lookY: number } {
+    const pad = typeof navigator.getGamepads === "function" ? [...navigator.getGamepads()].find((candidate) => candidate?.connected) : null;
+    if (!pad) {
+      const justPressed = new Set<number>();
+      if (this.gamepadButtons.has(7)) justPressed.add(-7);
+      this.gamepadButtons.clear();
+      return { held: new Set(), justPressed, axisX: 0, axisY: 0, lookX: 0, lookY: 0 };
+    }
+    const held = new Set<number>();
+    pad.buttons.forEach((button, index) => { if (button.pressed || button.value > 0.45) held.add(index); });
+    const justPressed = new Set([...held].filter((button) => !this.gamepadButtons.has(button)));
+    this.gamepadButtons.clear();
+    for (const button of held) this.gamepadButtons.add(button);
+    const deadzone = (value: number): number => Math.abs(value) < DEAD_ZONE ? 0 : Math.sign(value) * ((Math.abs(value) - DEAD_ZONE) / (1 - DEAD_ZONE));
+    return {
+      held,
+      justPressed,
+      axisX: deadzone(pad.axes[0] ?? 0),
+      axisY: deadzone(pad.axes[1] ?? 0),
+      lookX: deadzone(pad.axes[2] ?? 0) * 13,
+      lookY: deadzone(pad.axes[3] ?? 0) * 13,
+    };
   }
+}
+
+function loadBindings(): InputBindings {
+  try {
+    const raw = localStorage.getItem(BINDINGS_KEY);
+    if (!raw) return { ...DEFAULT_INPUT_BINDINGS };
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null) return { ...DEFAULT_INPUT_BINDINGS };
+    const candidate = { ...DEFAULT_INPUT_BINDINGS, ...(parsed as Partial<InputBindings>) };
+    const unique = new Set<string>();
+    for (const key of Object.keys(DEFAULT_INPUT_BINDINGS) as InputAction[]) {
+      if (typeof candidate[key] !== "string" || unique.has(candidate[key])) return { ...DEFAULT_INPUT_BINDINGS };
+      unique.add(candidate[key]);
+    }
+    return candidate;
+  } catch {
+    return { ...DEFAULT_INPUT_BINDINGS };
+  }
+}
+
+function clamp(value: number): number {
+  return Math.max(-1, Math.min(1, value));
 }

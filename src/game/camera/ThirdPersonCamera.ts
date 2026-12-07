@@ -86,6 +86,10 @@ export class ThirdPersonCamera {
     this.camera.setTarget(targetPoint);
   }
 
+  setSensitivity(multiplier: number): void {
+    this.sensitivity = 0.0024 * Math.max(0.35, Math.min(2.4, multiplier));
+  }
+
   setLockedTarget(target: CameraTarget | null): void {
     this.lockedTarget = target;
     if (target) {
